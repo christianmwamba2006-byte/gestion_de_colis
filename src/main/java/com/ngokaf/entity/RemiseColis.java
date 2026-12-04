@@ -15,7 +15,10 @@ import java.util.Objects;
  * Entité représentant une remise effective d'un colis à un réceptionnaire.
  */
 @Entity
-@Table(name = "remise_colis")
+@Table(name = "remise_colis",
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_remise_colis_cle_idempotence",
+                columnNames = "cle_idempotence"))
 public class RemiseColis {
 
     @Id
@@ -60,6 +63,11 @@ public class RemiseColis {
     @JoinColumn(name = "id_emplacement", nullable = true)
     private Emplacement emplacement;
 
+    @NotBlank
+    @Size(max = 100)
+    @Column(name = "cle_idempotence", nullable = false, length = 100)
+    private String cleIdempotence;
+
     @OneToMany(mappedBy = "remise")
     private List<TentativeRemise> tentatives = new ArrayList<>();
 
@@ -69,7 +77,7 @@ public class RemiseColis {
     public RemiseColis(LocalDateTime dateRemise, Integer quantiteRemise,
                        String nomReceptionnaire, String telephoneReceptionnaire,
                        String observations, Utilisateur utilisateur, Colis colis,
-                       Emplacement emplacement) {
+                       Emplacement emplacement, String cleIdempotence) {
         this.dateRemise = dateRemise;
         this.quantiteRemise = quantiteRemise;
         this.nomReceptionnaire = nomReceptionnaire;
@@ -78,6 +86,7 @@ public class RemiseColis {
         this.utilisateur = utilisateur;
         this.colis = colis;
         this.emplacement = emplacement;
+        this.cleIdempotence = cleIdempotence;
     }
 
     public Long getId() {
@@ -150,6 +159,14 @@ public class RemiseColis {
 
     public void setEmplacement(Emplacement emplacement) {
         this.emplacement = emplacement;
+    }
+
+    public String getCleIdempotence() {
+        return cleIdempotence;
+    }
+
+    public void setCleIdempotence(String cleIdempotence) {
+        this.cleIdempotence = cleIdempotence;
     }
 
     public List<TentativeRemise> getTentatives() {

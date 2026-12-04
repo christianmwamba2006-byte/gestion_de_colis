@@ -149,7 +149,8 @@ class StockRepositoryTest {
         OperationColis operation = creerOperationTransport(fixture, colis);
         RemiseColis remise = new RemiseColis(
                 LocalDateTime.now(), 1, "Receptionnaire", "0990000009",
-                null, fixture.utilisateur(), colis, fixture.emplacementUn());
+                null, fixture.utilisateur(), colis, fixture.emplacementUn(),
+                "stock-test-remise-" + UUID.randomUUID());
         entityManager.persist(remise);
 
         MouvementStock mouvementOperation = enregistrerMouvement(
