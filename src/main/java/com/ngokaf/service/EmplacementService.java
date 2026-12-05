@@ -32,16 +32,19 @@ public class EmplacementService {
     private final EmplacementRepository emplacementRepository;
     private final JournalAuditRepository journalAuditRepository;
     private final CurrentUtilisateurService currentUtilisateurService;
+    private final AffectationService affectationService;
     private final Validator validator;
 
     public EmplacementService(
             EmplacementRepository emplacementRepository,
             JournalAuditRepository journalAuditRepository,
             CurrentUtilisateurService currentUtilisateurService,
+            AffectationService affectationService,
             Validator validator) {
         this.emplacementRepository = emplacementRepository;
         this.journalAuditRepository = journalAuditRepository;
         this.currentUtilisateurService = currentUtilisateurService;
+        this.affectationService = affectationService;
         this.validator = validator;
     }
 
@@ -50,6 +53,7 @@ public class EmplacementService {
             Long agenceId, String code, String libelle, String description) {
         Utilisateur acteur = currentUtilisateurService.requireAuthenticatedUtilisateur();
         Agence agence = requireEntity(Agence.class, agenceId, "Agence");
+        affectationService.exigerAffectationOperationnelle("AGENT_STOCK", agenceId);
         Emplacement emplacement = new Emplacement(
                 code, libelle, description, StatutEmplacement.ACTIF, agence);
 
@@ -71,19 +75,25 @@ public class EmplacementService {
 
     @Transactional(readOnly = true)
     public Emplacement consulter(Long emplacementId) {
-        return emplacementRepository.findById(requireId(emplacementId, "Emplacement"))
+        Emplacement emplacement = emplacementRepository
+                .findById(requireId(emplacementId, "Emplacement"))
                 .orElseThrow(() -> new EntityNotFoundException("Emplacement introuvable."));
+        affectationService.exigerAffectationPourConsultation(
+                "AGENT_STOCK", emplacement.getAgence().getId());
+        return emplacement;
     }
 
     @Transactional(readOnly = true)
     public List<Emplacement> listerParAgence(Long agenceId) {
         requireEntity(Agence.class, agenceId, "Agence");
+        affectationService.exigerAffectationPourConsultation("AGENT_STOCK", agenceId);
         return emplacementRepository.findByAgence_IdOrderByCodeEmplacementAscIdAsc(agenceId);
     }
 
     @Transactional(readOnly = true)
     public List<Emplacement> listerActifsParAgence(Long agenceId) {
         requireEntity(Agence.class, agenceId, "Agence");
+        affectationService.exigerAffectationPourConsultation("AGENT_STOCK", agenceId);
         return emplacementRepository.findActifsByAgenceId(agenceId);
     }
 
@@ -93,6 +103,7 @@ public class EmplacementService {
         if (code == null || code.isBlank() || code.length() > 50) {
             throw new IllegalArgumentException("Le code de l'emplacement est invalide.");
         }
+        affectationService.exigerAffectationPourConsultation("AGENT_STOCK", agenceId);
         return emplacementRepository.findByAgence_IdAndCodeEmplacement(agenceId, code)
                 .orElseThrow(() -> new EntityNotFoundException("Emplacement introuvable."));
     }
@@ -107,6 +118,7 @@ public class EmplacementService {
             throw new IllegalArgumentException(
                     "L'agence d'un emplacement ne peut pas être modifiée; créez un nouvel emplacement.");
         }
+        affectationService.exigerAffectationOperationnelle("AGENT_STOCK", agenceId);
 
         Emplacement candidat = new Emplacement(
                 code, libelle, description, emplacement.getStatut(), emplacement.getAgence());
@@ -137,6 +149,8 @@ public class EmplacementService {
     public Emplacement desactiver(Long emplacementId) {
         Utilisateur acteur = currentUtilisateurService.requireAuthenticatedUtilisateur();
         Emplacement emplacement = requireEmplacement(emplacementId);
+        affectationService.exigerAffectationOperationnelle(
+                "AGENT_STOCK", emplacement.getAgence().getId());
         if (emplacement.getStatut() == StatutEmplacement.INACTIF) {
             throw new IllegalStateException("L'emplacement est déjà inactif.");
         }

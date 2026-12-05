@@ -1,8 +1,9 @@
 package com.ngokaf.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.proxy.HibernateProxy;
+
 import java.time.LocalDateTime;
-import java.util.Objects;
 
 /**
  * Entit\u00e9 associative Affectation.
@@ -116,12 +117,21 @@ public class Affectation {
             return true;
         if (!(o instanceof Affectation that))
             return false;
-        return Objects.equals(id, that.id);
+        if (persistentClass(this) != persistentClass(that))
+            return false;
+        Long id = getId();
+        return id != null && id.equals(that.getId());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id);
+        return persistentClass(this).hashCode();
+    }
+
+    private static Class<?> persistentClass(Object entity) {
+        if (entity instanceof HibernateProxy proxy)
+            return proxy.getHibernateLazyInitializer().getPersistentClass();
+        return entity.getClass();
     }
 
     @Override

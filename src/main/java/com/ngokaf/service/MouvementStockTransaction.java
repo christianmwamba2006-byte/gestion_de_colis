@@ -24,6 +24,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 @Service
 public class MouvementStockTransaction {
@@ -35,16 +36,19 @@ public class MouvementStockTransaction {
     private final EmplacementRepository emplacementRepository;
     private final MouvementStockRepository mouvementStockRepository;
     private final CurrentUtilisateurService currentUtilisateurService;
+    private final AffectationService affectationService;
 
     public MouvementStockTransaction(
             ColisRepository colisRepository,
             EmplacementRepository emplacementRepository,
             MouvementStockRepository mouvementStockRepository,
-            CurrentUtilisateurService currentUtilisateurService) {
+            CurrentUtilisateurService currentUtilisateurService,
+            AffectationService affectationService) {
         this.colisRepository = colisRepository;
         this.emplacementRepository = emplacementRepository;
         this.mouvementStockRepository = mouvementStockRepository;
         this.currentUtilisateurService = currentUtilisateurService;
+        this.affectationService = affectationService;
     }
 
     @Transactional
@@ -63,6 +67,8 @@ public class MouvementStockTransaction {
         Optional<MouvementStock> mouvementExistant =
                 mouvementStockRepository.findByCleIdempotence(cleIdempotence);
         if (mouvementExistant.isPresent()) {
+            affectationService.exigerAffectationPourConsultation(
+                    "AGENT_STOCK", agenceIdMouvement(mouvementExistant.get()));
             return retournerSiMemeCommande(mouvementExistant.get(), typeMouvement,
                     colisId, quantite, emplacementDepartId, emplacementArriveeId,
                     operationId, remiseId);
@@ -84,11 +90,15 @@ public class MouvementStockTransaction {
 
         mouvementExistant = mouvementStockRepository.findByCleIdempotence(cleIdempotence);
         if (mouvementExistant.isPresent()) {
+            affectationService.exigerAffectationPourConsultation(
+                    "AGENT_STOCK", agenceIdMouvement(mouvementExistant.get()));
             return retournerSiMemeCommande(mouvementExistant.get(), typeMouvement,
                     colisId, quantite, emplacementDepartId, emplacementArriveeId,
                     operationId, remiseId);
         }
 
+        affectationService.exigerAffectationOperationnelle(
+                "AGENT_STOCK", agenceIdMouvement(typeMouvement, depart, arrivee));
         OperationColis operation = operationId == null
                 ? null : requireEntity(OperationColis.class, operationId, "Opération Transport");
         RemiseColis remise = remiseId == null
@@ -114,6 +124,7 @@ public class MouvementStockTransaction {
     @Transactional
     public boolean sortiesDisponibles(
             Long colisId, Map<Long, Integer> quantitesParEmplacement) {
+        currentUtilisateurService.requireAuthenticatedUtilisateur();
         if (colisId == null || quantitesParEmplacement == null
                 || quantitesParEmplacement.isEmpty()) {
             throw new IllegalArgumentException(
@@ -125,7 +136,6 @@ public class MouvementStockTransaction {
 
         Colis colis = colisRepository.findByIdForUpdate(colisId)
                 .orElseThrow(() -> new EntityNotFoundException("Colis introuvable."));
-        currentUtilisateurService.requireAuthenticatedUtilisateur();
         verifierUniteTerminale(colisId);
         if (colis.getQuantite() == null || colis.getQuantite() <= 0) {
             throw new IllegalStateException("La quantité stockable du colis est invalide.");
@@ -134,6 +144,14 @@ public class MouvementStockTransaction {
         Map<Long, Integer> quantitesTriees = new TreeMap<>(quantitesParEmplacement);
         Map<Long, Emplacement> emplacements = verrouillerEmplacements(
                 quantitesTriees.keySet());
+        Set<Long> agencesAutorisees = new TreeSet<>();
+        for (Emplacement emplacement : emplacements.values()) {
+            agencesAutorisees.add(agenceId(emplacement));
+        }
+        for (Long agenceId : agencesAutorisees) {
+            affectationService.exigerAffectationPourConsultation(
+                    "AGENT_STOCK", agenceId);
+        }
         for (Map.Entry<Long, Integer> sortie : quantitesTriees.entrySet()) {
             if (sortie.getValue() == null || sortie.getValue() <= 0) {
                 throw new IllegalArgumentException(
@@ -145,6 +163,43 @@ public class MouvementStockTransaction {
             }
         }
         return true;
+    }
+
+    static Long agenceIdMouvement(MouvementStock mouvement) {
+        if (mouvement == null) {
+            throw new IllegalArgumentException("Le mouvement est obligatoire.");
+        }
+        return agenceIdMouvement(
+                mouvement.getTypeMouvement(),
+                mouvement.getEmplacementDepart(),
+                mouvement.getEmplacementArrivee());
+    }
+
+    private static Long agenceIdMouvement(
+            TypeMouvement typeMouvement, Emplacement depart, Emplacement arrivee) {
+        Emplacement emplacement = switch (typeMouvement) {
+            case ENTREE -> arrivee;
+            case SORTIE -> depart;
+            case DEPLACEMENT -> {
+                Long agenceDepartId = agenceId(depart);
+                Long agenceArriveeId = agenceId(arrivee);
+                if (!Objects.equals(agenceDepartId, agenceArriveeId)) {
+                    throw new IllegalStateException(
+                            "Un déplacement doit rester dans la même agence.");
+                }
+                yield depart;
+            }
+        };
+        return agenceId(emplacement);
+    }
+
+    private static Long agenceId(Emplacement emplacement) {
+        if (emplacement == null || emplacement.getAgence() == null
+                || emplacement.getAgence().getId() == null) {
+            throw new IllegalStateException(
+                    "Le mouvement doit être associé à une agence.");
+        }
+        return emplacement.getAgence().getId();
     }
 
     private boolean estViolationUnique(Throwable exception) {

@@ -3,6 +3,7 @@ package com.ngokaf.service;
 import com.ngokaf.entity.MouvementStock;
 import com.ngokaf.entity.TypeMouvement;
 import com.ngokaf.repository.MouvementStockRepository;
+import com.ngokaf.security.CurrentUtilisateurService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -16,12 +17,18 @@ public class MouvementStockService {
 
     private final MouvementStockTransaction mouvementStockTransaction;
     private final MouvementStockRepository mouvementStockRepository;
+    private final CurrentUtilisateurService currentUtilisateurService;
+    private final AffectationService affectationService;
 
     public MouvementStockService(
             MouvementStockTransaction mouvementStockTransaction,
-            MouvementStockRepository mouvementStockRepository) {
+            MouvementStockRepository mouvementStockRepository,
+            CurrentUtilisateurService currentUtilisateurService,
+            AffectationService affectationService) {
         this.mouvementStockTransaction = mouvementStockTransaction;
         this.mouvementStockRepository = mouvementStockRepository;
+        this.currentUtilisateurService = currentUtilisateurService;
+        this.affectationService = affectationService;
     }
 
     public MouvementStock creer(
@@ -44,6 +51,9 @@ public class MouvementStockService {
             }
             return mouvementStockRepository.findByCleIdempotence(cleIdempotence)
                     .map(existant -> {
+                        affectationService.exigerAffectationPourConsultation(
+                                "AGENT_STOCK",
+                                MouvementStockTransaction.agenceIdMouvement(existant));
                         if (!correspondAuContenu(existant, typeMouvement, colisId,
                                 quantite, emplacementDepartId, emplacementArriveeId,
                                 operationId, remiseId)) {
@@ -63,7 +73,14 @@ public class MouvementStockService {
 
     @Transactional(readOnly = true)
     public Optional<MouvementStock> rechercherParCleIdempotence(String cleIdempotence) {
-        return mouvementStockRepository.findByCleIdempotence(cleIdempotence);
+        currentUtilisateurService.requireAuthenticatedUtilisateur();
+        return mouvementStockRepository.findByCleIdempotence(cleIdempotence)
+                .map(mouvement -> {
+                    affectationService.exigerAffectationPourConsultation(
+                            "AGENT_STOCK",
+                            MouvementStockTransaction.agenceIdMouvement(mouvement));
+                    return mouvement;
+                });
     }
 
     static boolean correspondAuContenu(

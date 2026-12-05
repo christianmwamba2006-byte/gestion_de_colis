@@ -23,6 +23,9 @@ public class Role {
     @Column(name = "libelle", nullable = false, length = 50)
     private String libelle;
 
+    @Column(name = "code", nullable = false, unique = true, length = 50)
+    private String code;
+
     @Column(name = "description", columnDefinition = "TEXT")
     private String description;
 
@@ -32,7 +35,8 @@ public class Role {
     public Role() {
     }
 
-    public Role(String libelle, String description) {
+    public Role(String code, String libelle, String description) {
+        this.code = code;
         this.libelle = libelle;
         this.description = description;
     }
@@ -51,6 +55,14 @@ public class Role {
 
     public void setLibelle(String libelle) {
         this.libelle = libelle;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public void setCode(String code) {
+        this.code = code;
     }
 
     public String getDescription() {
@@ -85,6 +97,6 @@ public class Role {
 
     @Override
     public String toString() {
-        return "Role{id=" + id + ", libelle='" + libelle + "'}";
+        return "Role{id=" + id + ", code='" + code + "', libelle='" + libelle + "'}";
     }
 }

@@ -20,13 +20,16 @@ public class EtiquetteService {
     private final ColisRepository colisRepository;
     private final FormatEtiquetteRepository formatRepository;
     private final EtiquetteRepository etiquetteRepository;
+    private final AffectationService affectationService;
 
     public EtiquetteService(ColisRepository colisRepository,
                             FormatEtiquetteRepository formatRepository,
-                            EtiquetteRepository etiquetteRepository) {
+                            EtiquetteRepository etiquetteRepository,
+                            AffectationService affectationService) {
         this.colisRepository = colisRepository;
         this.formatRepository = formatRepository;
         this.etiquetteRepository = etiquetteRepository;
+        this.affectationService = affectationService;
     }
 
     @Transactional
@@ -37,6 +40,9 @@ public class EtiquetteService {
 
         Colis colis = colisRepository.findByIdForUpdate(colisId)
                 .orElseThrow(() -> new EntityNotFoundException("Colis introuvable."));
+        affectationService.exigerAffectationOperationnelle(
+                "AGENT_ENREGISTREMENT",
+                colis.getExpedition().getAgenceOrigine().getId());
         FormatEtiquette format = formatRepository.findById(formatId)
                 .orElseThrow(() -> new EntityNotFoundException("Format d'étiquette introuvable."));
 
