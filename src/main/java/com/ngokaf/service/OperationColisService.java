@@ -8,7 +8,10 @@ import com.ngokaf.repository.OperationColisRepository;
 import com.ngokaf.repository.TransportArretRepository;
 import com.ngokaf.repository.TransportRepository;
 import com.ngokaf.security.CurrentUtilisateurService;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityNotFoundException;
+import jakarta.persistence.PersistenceContext;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +26,9 @@ public class OperationColisService {
     private static final List<TypeOperation> TYPES_EMBARQUEMENT =
             List.of(TypeOperation.EMBARQUEMENT, TypeOperation.REEMBARQUEMENT);
 
+    @PersistenceContext
+    private EntityManager entityManager;
+
     private final ColisRepository colisRepository;
     private final ColisTransportRepository colisTransportRepository;
     private final EmplacementRepository emplacementRepository;
@@ -31,6 +37,7 @@ public class OperationColisService {
     private final OperationColisRepository operationColisRepository;
     private final CurrentUtilisateurService currentUtilisateurService;
     private final MouvementStockService mouvementStockService;
+    private final AffectationService affectationService;
 
     public OperationColisService(ColisRepository colisRepository,
                                  ColisTransportRepository colisTransportRepository,
@@ -39,7 +46,8 @@ public class OperationColisService {
                                  TransportRepository transportRepository,
                                  OperationColisRepository operationColisRepository,
                                  CurrentUtilisateurService currentUtilisateurService,
-                                 MouvementStockService mouvementStockService) {
+                                 MouvementStockService mouvementStockService,
+                                 AffectationService affectationService) {
         this.colisRepository = colisRepository;
         this.colisTransportRepository = colisTransportRepository;
         this.emplacementRepository = emplacementRepository;
@@ -48,39 +56,49 @@ public class OperationColisService {
         this.operationColisRepository = operationColisRepository;
         this.currentUtilisateurService = currentUtilisateurService;
         this.mouvementStockService = mouvementStockService;
+        this.affectationService = affectationService;
     }
 
     @Transactional
     public OperationColis embarquer(Long participationId, Long arretId,
                                     Integer quantite, String observations,
-                                    String cleIdempotence) {
-        return embarquer(participationId, arretId, quantite, null,
-                observations, cleIdempotence);
+                                    String cleIdempotence, Long agenceId) {
+        return embarquerInterne(participationId, arretId, quantite, null,
+                agenceId, observations, cleIdempotence);
     }
 
     @Transactional
     public OperationColis embarquer(Long participationId, Long arretId,
                                     Integer quantite, Long emplacementStockId,
                                     String observations, String cleIdempotence) {
+        return embarquerInterne(participationId, arretId, quantite, emplacementStockId,
+                null, observations, cleIdempotence);
+    }
+
+    private OperationColis embarquerInterne(
+            Long participationId, Long arretId, Integer quantite,
+            Long emplacementStockId, Long agenceId,
+            String observations, String cleIdempotence) {
         Utilisateur acteur = currentUtilisateurService.requireAuthenticatedUtilisateur();
         validerCleIdempotence(cleIdempotence);
         OperationColis rejouee = rejouerSiExistante(cleIdempotence,
                 TypeOperation.EMBARQUEMENT, participationId, arretId, quantite,
-                observations, false, emplacementStockId, acteur);
+                observations, false, emplacementStockId, agenceId, acteur);
         if (rejouee != null) {
             return rejouee;
         }
         ColisTransport participation = verrouillerParticipation(participationId);
         rejouee = rejouerSiExistante(cleIdempotence,
                 TypeOperation.EMBARQUEMENT, participationId, arretId, quantite,
-                observations, false, emplacementStockId, acteur);
+                observations, false, emplacementStockId, agenceId, acteur);
         if (rejouee != null) {
             return rejouee;
         }
         validerQuantite(quantite);
         TransportArret arret = requireArretCourant(participation, arretId, false);
+        Agence agence = verifierEmplacementAuLieu(
+                emplacementStockId, agenceId, arret, TypeOperation.EMBARQUEMENT);
         validerParticipationActive(participation);
-        verifierEmplacementAuLieu(emplacementStockId, arret);
 
         long embarquee = somme(participationId, TYPES_EMBARQUEMENT);
         long dechargee = somme(participationId, List.of(TypeOperation.DECHARGEMENT));
@@ -90,40 +108,49 @@ public class OperationColisService {
         }
         return enregistrerEmbarquement(participation, arret, acteur, quantite,
                 observations, TypeOperation.EMBARQUEMENT, cleIdempotence,
-                emplacementStockId);
+                emplacementStockId, agence);
     }
 
     @Transactional
     public OperationColis reembarquer(Long participationId, Long arretId,
                                       Integer quantite, String observations,
-                                      String cleIdempotence) {
-        return reembarquer(participationId, arretId, quantite, null,
-                observations, cleIdempotence);
+                                      String cleIdempotence, Long agenceId) {
+        return reembarquerInterne(participationId, arretId, quantite, null,
+                agenceId, observations, cleIdempotence);
     }
 
     @Transactional
     public OperationColis reembarquer(Long participationId, Long arretId,
                                       Integer quantite, Long emplacementStockId,
                                       String observations, String cleIdempotence) {
+        return reembarquerInterne(participationId, arretId, quantite, emplacementStockId,
+                null, observations, cleIdempotence);
+    }
+
+    private OperationColis reembarquerInterne(
+            Long participationId, Long arretId, Integer quantite,
+            Long emplacementStockId, Long agenceId,
+            String observations, String cleIdempotence) {
         Utilisateur acteur = currentUtilisateurService.requireAuthenticatedUtilisateur();
         validerCleIdempotence(cleIdempotence);
         OperationColis rejouee = rejouerSiExistante(cleIdempotence,
                 TypeOperation.REEMBARQUEMENT, participationId, arretId, quantite,
-                observations, false, emplacementStockId, acteur);
+                observations, false, emplacementStockId, agenceId, acteur);
         if (rejouee != null) {
             return rejouee;
         }
         ColisTransport participation = verrouillerParticipation(participationId);
         rejouee = rejouerSiExistante(cleIdempotence,
                 TypeOperation.REEMBARQUEMENT, participationId, arretId, quantite,
-                observations, false, emplacementStockId, acteur);
+                observations, false, emplacementStockId, agenceId, acteur);
         if (rejouee != null) {
             return rejouee;
         }
         validerQuantite(quantite);
         TransportArret arret = requireArretCourant(participation, arretId, false);
+        Agence agence = verifierEmplacementAuLieu(
+                emplacementStockId, agenceId, arret, TypeOperation.REEMBARQUEMENT);
         validerParticipationActive(participation);
-        verifierEmplacementAuLieu(emplacementStockId, arret);
 
         long embarquee = somme(participationId, TYPES_EMBARQUEMENT);
         long dechargee = somme(participationId, List.of(TypeOperation.DECHARGEMENT));
@@ -139,15 +166,16 @@ public class OperationColisService {
         }
         return enregistrerEmbarquement(participation, arret, acteur, quantite,
                 observations, TypeOperation.REEMBARQUEMENT, cleIdempotence,
-                emplacementStockId);
+                emplacementStockId, agence);
     }
 
     @Transactional
     public OperationColis decharger(Long participationId, Long arretId,
                                     Integer quantite, boolean definitif,
-                                    String observations, String cleIdempotence) {
-        return decharger(participationId, arretId, quantite, definitif, null,
-                observations, cleIdempotence);
+                                    String observations, String cleIdempotence,
+                                    Long agenceId) {
+        return dechargerInterne(participationId, arretId, quantite, definitif,
+                null, agenceId, observations, cleIdempotence);
     }
 
     @Transactional
@@ -155,25 +183,34 @@ public class OperationColisService {
                                     Integer quantite, boolean definitif,
                                     Long emplacementStockId,
                                     String observations, String cleIdempotence) {
+        return dechargerInterne(participationId, arretId, quantite, definitif,
+                emplacementStockId, null, observations, cleIdempotence);
+    }
+
+    private OperationColis dechargerInterne(
+            Long participationId, Long arretId, Integer quantite, boolean definitif,
+            Long emplacementStockId, Long agenceId,
+            String observations, String cleIdempotence) {
         Utilisateur acteur = currentUtilisateurService.requireAuthenticatedUtilisateur();
         validerCleIdempotence(cleIdempotence);
         OperationColis rejouee = rejouerSiExistante(cleIdempotence,
                 TypeOperation.DECHARGEMENT, participationId, arretId, quantite,
-                observations, definitif, emplacementStockId, acteur);
+                observations, definitif, emplacementStockId, agenceId, acteur);
         if (rejouee != null) {
             return rejouee;
         }
         ColisTransport participation = verrouillerParticipation(participationId);
         rejouee = rejouerSiExistante(cleIdempotence,
                 TypeOperation.DECHARGEMENT, participationId, arretId, quantite,
-                observations, definitif, emplacementStockId, acteur);
+                observations, definitif, emplacementStockId, agenceId, acteur);
         if (rejouee != null) {
             return rejouee;
         }
         validerQuantite(quantite);
         TransportArret arret = requireArretCourant(participation, arretId, true);
+        Agence agence = verifierEmplacementAuLieu(
+                emplacementStockId, agenceId, arret, TypeOperation.DECHARGEMENT);
         validerParticipationActive(participation);
-        verifierEmplacementAuLieu(emplacementStockId, arret);
 
         long embarquee = somme(participationId, TYPES_EMBARQUEMENT);
         long dechargee = somme(participationId, List.of(TypeOperation.DECHARGEMENT));
@@ -195,6 +232,7 @@ public class OperationColisService {
                 observations,
                 participation,
                 acteur,
+                agence,
                 arret,
                 definitif,
                 cleIdempotence);
@@ -210,6 +248,10 @@ public class OperationColisService {
         currentUtilisateurService.requireAuthenticatedUtilisateur();
         ColisTransport participation = colisTransportRepository.findById(participationId)
                 .orElseThrow(() -> new EntityNotFoundException("Participation introuvable."));
+        Transport transport = participation.getTransport();
+        exigerAffectationPourConsultationDansUneAgence(
+                List.of(transport.getAgenceDepart().getId(),
+                        transport.getAgenceFinale().getId()));
         long embarquee = somme(participationId, TYPES_EMBARQUEMENT);
         long dechargee = somme(participationId, List.of(TypeOperation.DECHARGEMENT));
         long solde = embarquee - dechargee;
@@ -222,7 +264,7 @@ public class OperationColisService {
     private OperationColis enregistrerEmbarquement(
             ColisTransport participation, TransportArret arret, Utilisateur acteur,
             int quantite, String observations, TypeOperation type,
-            String cleIdempotence, Long emplacementStockId) {
+            String cleIdempotence, Long emplacementStockId, Agence agence) {
         long embarquee = somme(participation.getId(), TYPES_EMBARQUEMENT);
         long dechargee = somme(participation.getId(), List.of(TypeOperation.DECHARGEMENT));
         long solde = embarquee - dechargee;
@@ -232,7 +274,7 @@ public class OperationColisService {
         }
         LocalDateTime maintenant = LocalDateTime.now();
         OperationColis operation = new OperationColis(
-                type, quantite, observations, participation, acteur, arret, false,
+                type, quantite, observations, participation, acteur, agence, arret, false,
                 cleIdempotence);
         participation.enregistrerEmbarquement(maintenant);
         operationColisRepository.save(operation);
@@ -285,7 +327,7 @@ public class OperationColisService {
     private OperationColis rejouerSiExistante(
             String cleIdempotence, TypeOperation type, Long participationId,
             Long arretId, Integer quantite, String observations,
-            boolean clotureParticipation, Long emplacementStockId,
+            boolean clotureParticipation, Long emplacementStockId, Long agenceId,
             Utilisateur acteur) {
         OperationColis existante = operationColisRepository
                 .findByCleIdempotence(cleIdempotence)
@@ -294,9 +336,27 @@ public class OperationColisService {
             return null;
         }
 
+        if (existante.getAgence() == null) {
+            throw new AccessDeniedException(
+                    "Une ancienne opération sans agence ne peut pas être rejouée.");
+        }
+        Agence agenceDemandee = resoudreAgenceDemandee(emplacementStockId, agenceId);
+        verifierAgenceCorrespondAuLieu(
+                existante.getAgence(), existante.getTransportArret());
+        if (!Objects.equals(existante.getAgence().getId(), agenceDemandee.getId())) {
+            throw new IllegalArgumentException(
+                    "La clé d'idempotence est déjà utilisée pour une autre agence.");
+        }
+        affectationService.exigerAffectationPourConsultation(
+                "AGENT_STOCK", existante.getAgence().getId());
+
+        Optional<MouvementStock> mouvementAssocie = mouvementStockService
+                .rechercherParCleIdempotence(cleIdempotenceMouvement(existante));
+
         boolean memeCommande = existante.getTypeOperation() == type
                 && Objects.equals(existante.getColisTransport().getId(), participationId)
                 && Objects.equals(existante.getTransportArret().getId(), arretId)
+                && Objects.equals(existante.getAgence().getId(), agenceDemandee.getId())
                 && Objects.equals(existante.getQuantiteConcernee(), quantite)
                 && Objects.equals(existante.getObservations(), observations)
                 && existante.isClotureParticipation() == clotureParticipation
@@ -305,21 +365,81 @@ public class OperationColisService {
             throw new IllegalArgumentException(
                     "La clé d'idempotence est déjà utilisée pour une commande différente.");
         }
-        verifierMouvementStockAssocie(existante, emplacementStockId);
+        verifierMouvementStockAssocie(existante, emplacementStockId, mouvementAssocie);
         return existante;
     }
 
-    private void verifierEmplacementAuLieu(Long emplacementStockId, TransportArret arret) {
-        if (emplacementStockId == null) {
-            return;
+    private Agence verifierEmplacementAuLieu(
+            Long emplacementStockId, Long agenceId,
+            TransportArret arret, TypeOperation typeOperation) {
+        Agence agence = resoudreAgenceDemandee(emplacementStockId, agenceId);
+        verifierAgenceCorrespondAuLieu(agence, arret);
+        if (typeOperation == TypeOperation.DECHARGEMENT || emplacementStockId == null) {
+            affectationService.exigerAffectationOperationnelle(
+                    "AGENT_STOCK", agence.getId());
+        } else {
+            affectationService.exigerAffectationPourConsultation(
+                    "AGENT_STOCK", agence.getId());
         }
-        Emplacement emplacement = emplacementRepository.findById(emplacementStockId)
-                .orElseThrow(() -> new EntityNotFoundException("Emplacement introuvable."));
-        if (!Objects.equals(
-                emplacement.getAgence().getLieu().getId(), arret.getLieu().getId())) {
+        return agence;
+    }
+
+    private Agence resoudreAgenceDemandee(Long emplacementStockId, Long agenceId) {
+        if (emplacementStockId != null) {
+            if (agenceId != null) {
+                throw new IllegalArgumentException(
+                        "L'agence doit être déterminée par l'emplacement fourni.");
+            }
+            Emplacement emplacement = emplacementRepository.findById(emplacementStockId)
+                    .orElseThrow(() -> new EntityNotFoundException(
+                            "Emplacement introuvable."));
+            if (emplacement.getAgence() == null
+                    || emplacement.getAgence().getId() == null) {
+                throw new IllegalStateException(
+                        "L'emplacement ne possède pas d'agence valide.");
+            }
+            return emplacement.getAgence();
+        }
+        if (agenceId == null) {
             throw new IllegalArgumentException(
-                    "L'emplacement Stock ne correspond pas au lieu de l'arrêt réel.");
+                    "L'agence est obligatoire lorsqu'aucun emplacement n'est fourni.");
         }
+        Agence agence = entityManager.find(Agence.class, agenceId);
+        if (agence == null) {
+            throw new EntityNotFoundException("Agence introuvable.");
+        }
+        return agence;
+    }
+
+    private void verifierAgenceCorrespondAuLieu(Agence agence, TransportArret arret) {
+        if (agence == null || agence.getLieu() == null || agence.getLieu().getId() == null
+                || arret == null || arret.getLieu() == null
+                || arret.getLieu().getId() == null
+                || !Objects.equals(agence.getLieu().getId(), arret.getLieu().getId())) {
+            throw new IllegalArgumentException(
+                    "L'agence ne correspond pas au lieu de l'arrêt réel.");
+        }
+    }
+
+    private void exigerAffectationPourConsultationDansUneAgence(List<Long> agencesId) {
+        AccessDeniedException dernierRefus = null;
+        for (Long agenceId : agencesId) {
+            if (agenceId == null) {
+                continue;
+            }
+            try {
+                affectationService.exigerAffectationPourConsultation(
+                        "AGENT_STOCK", agenceId);
+                return;
+            } catch (AccessDeniedException refus) {
+                dernierRefus = refus;
+            }
+        }
+        if (dernierRefus != null) {
+            throw dernierRefus;
+        }
+        throw new AccessDeniedException(
+                "Aucune agence du transport n'autorise cette consultation.");
     }
 
     private void enregistrerMouvementStock(
@@ -340,9 +460,8 @@ public class OperationColisService {
     }
 
     private void verifierMouvementStockAssocie(
-            OperationColis operation, Long emplacementStockId) {
-        Optional<MouvementStock> mouvement = mouvementStockService
-                .rechercherParCleIdempotence(cleIdempotenceMouvement(operation));
+            OperationColis operation, Long emplacementStockId,
+            Optional<MouvementStock> mouvement) {
         if (emplacementStockId == null) {
             if (mouvement.isPresent()) {
                 throw new IllegalArgumentException(

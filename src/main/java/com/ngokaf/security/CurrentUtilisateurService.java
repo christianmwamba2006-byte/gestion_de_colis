@@ -11,6 +11,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class CurrentUtilisateurService {
 
+    private static final String STATUT_ACTIF = "ACTIF";
+
     private final UtilisateurRepository utilisateurRepository;
 
     public CurrentUtilisateurService(UtilisateurRepository utilisateurRepository) {
@@ -25,14 +27,35 @@ public class CurrentUtilisateurService {
         }
 
         Object principal = authentication.getPrincipal();
+        if (principal instanceof NgokafUserPrincipal utilisateurPrincipal) {
+            return trouverUtilisateurActifParId(utilisateurPrincipal.getUtilisateurId());
+        }
         if (principal instanceof Utilisateur utilisateur && utilisateur.getId() != null) {
-            return utilisateurRepository.findById(utilisateur.getId())
-                    .orElseThrow(() -> new AccessDeniedException(
-                            "L'utilisateur authentifié n'existe plus."));
+            return trouverUtilisateurActifParId(utilisateur.getId());
         }
 
-        return utilisateurRepository.findByEmail(authentication.getName())
+        Utilisateur utilisateur = utilisateurRepository.findByEmail(authentication.getName())
                 .orElseThrow(() -> new AccessDeniedException(
                         "L'identité authentifiée ne correspond à aucun utilisateur."));
+        return verifierCompteActif(utilisateur);
+    }
+
+    private Utilisateur trouverUtilisateurActifParId(Long utilisateurId) {
+        if (utilisateurId == null) {
+            throw new AccessDeniedException(
+                    "L'identité authentifiée ne correspond à aucun utilisateur.");
+        }
+        Utilisateur utilisateur = utilisateurRepository.findById(utilisateurId)
+                .orElseThrow(() -> new AccessDeniedException(
+                        "L'utilisateur authentifié n'existe plus."));
+        return verifierCompteActif(utilisateur);
+    }
+
+    private Utilisateur verifierCompteActif(Utilisateur utilisateur) {
+        if (!STATUT_ACTIF.equals(utilisateur.getStatut())) {
+            SecurityContextHolder.clearContext();
+            throw new AccessDeniedException("Le compte utilisateur n'est pas actif.");
+        }
+        return utilisateur;
     }
 }

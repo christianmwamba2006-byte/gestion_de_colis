@@ -55,6 +55,11 @@ public class OperationColis {
     private Utilisateur utilisateur;
 
     @ManyToOne(optional = false)
+    @JoinColumn(name = "id_agence", nullable = false)
+    @NotNull
+    private Agence agence;
+
+    @ManyToOne(optional = false)
     @JoinColumn(name = "id_transport_arret", nullable = false)
     @NotNull
     private TransportArret transportArret;
@@ -70,13 +75,14 @@ public class OperationColis {
 
     public OperationColis(TypeOperation typeOperation, Integer quantiteConcernee,
                           String observations, ColisTransport colisTransport,
-                          Utilisateur utilisateur, TransportArret transportArret,
+                          Utilisateur utilisateur, Agence agence, TransportArret transportArret,
                           boolean clotureParticipation, String cleIdempotence) {
         this.typeOperation = typeOperation;
         this.quantiteConcernee = quantiteConcernee;
         this.observations = observations;
         this.colisTransport = colisTransport;
         this.utilisateur = utilisateur;
+        this.agence = agence;
         this.transportArret = transportArret;
         this.clotureParticipation = clotureParticipation;
         this.cleIdempotence = cleIdempotence;
@@ -113,6 +119,10 @@ public class OperationColis {
 
     public Utilisateur getUtilisateur() {
         return utilisateur;
+    }
+
+    public Agence getAgence() {
+        return agence;
     }
 
     public TransportArret getTransportArret() {

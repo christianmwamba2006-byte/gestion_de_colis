@@ -97,12 +97,29 @@ public class MouvementStockTransaction {
                     operationId, remiseId);
         }
 
-        affectationService.exigerAffectationOperationnelle(
-                "AGENT_STOCK", agenceIdMouvement(typeMouvement, depart, arrivee));
+        boolean sortieTransportCandidate = typeMouvement == TypeMouvement.SORTIE
+                && operationId != null
+                && remiseId == null;
+        Long agenceMouvementId = agenceIdMouvement(typeMouvement, depart, arrivee);
+        if (sortieTransportCandidate) {
+            affectationService.exigerAffectationPourConsultation(
+                    "AGENT_STOCK", agenceMouvementId);
+        } else {
+            affectationService.exigerAffectationOperationnelle(
+                    "AGENT_STOCK", agenceMouvementId);
+        }
         OperationColis operation = operationId == null
                 ? null : requireEntity(OperationColis.class, operationId, "Opération Transport");
         RemiseColis remise = remiseId == null
                 ? null : requireEntity(RemiseColis.class, remiseId, "Remise");
+        verifierAgenceOperationSortie(typeMouvement, operation, depart);
+        boolean sortieTransportValide = sortieTransportCandidate
+                && estSortieTransportValide(
+                        operation, remise, colisId, quantite, depart, acteur);
+        if (sortieTransportCandidate && !sortieTransportValide) {
+            affectationService.exigerAffectationOperationnelle(
+                    "AGENT_STOCK", agenceMouvementId);
+        }
         verifierReferences(colisId, operation, remise);
         verifierSoldesEtQuantite(colis, typeMouvement, quantite, depart, arrivee);
 
@@ -119,6 +136,52 @@ public class MouvementStockTransaction {
             throw exception;
         }
         return mouvement;
+    }
+
+    private void verifierAgenceOperationSortie(
+            TypeMouvement typeMouvement, OperationColis operation, Emplacement depart) {
+        if (typeMouvement != TypeMouvement.SORTIE || operation == null
+                || (operation.getTypeOperation() != TypeOperation.EMBARQUEMENT
+                && operation.getTypeOperation() != TypeOperation.REEMBARQUEMENT)) {
+            return;
+        }
+        if (depart == null || operation.getAgence() == null
+                || !Objects.equals(operation.getAgence().getId(), agenceId(depart))) {
+            throw new IllegalArgumentException(
+                    "L'agence de l'opération doit être celle de l'emplacement source.");
+        }
+    }
+
+    private boolean estSortieTransportValide(
+            OperationColis operation,
+            RemiseColis remise,
+            Long colisId,
+            Integer quantite,
+            Emplacement depart,
+            Utilisateur acteur) {
+        if (operation == null || remise != null || depart == null
+                || (operation.getTypeOperation() != TypeOperation.EMBARQUEMENT
+                && operation.getTypeOperation() != TypeOperation.REEMBARQUEMENT)
+                || !Objects.equals(
+                operation.getColisTransport().getColis().getId(), colisId)
+                || !Objects.equals(operation.getQuantiteConcernee(), quantite)
+                || !Objects.equals(operation.getUtilisateur().getId(), acteur.getId())
+                || !Objects.equals(
+                operation.getColisTransport().getTransport().getId(),
+                operation.getTransportArret().getTransport().getId())
+                || operation.getAgence() == null
+                || !Objects.equals(
+                operation.getAgence().getId(), depart.getAgence().getId())
+                || operation.getTransportArret().getOrdreReel() == null
+                || operation.getTransportArret().getDateReelle() == null
+                || !Objects.equals(
+                operation.getTransportArret().getLieu().getId(),
+                depart.getAgence().getLieu().getId())) {
+            return false;
+        }
+        return mouvementStockRepository
+                .findByOperation_IdOrderByDateMouvementAscIdAsc(operation.getId())
+                .isEmpty();
     }
 
     @Transactional

@@ -46,11 +46,77 @@ class StockEntityMappingTest {
                 .map(jakarta.persistence.metamodel.EntityType::getName)
                 .collect(Collectors.toSet());
 
-        assertThat(entityNames).contains("Emplacement", "MouvementStock");
+        assertThat(entityNames).contains("Emplacement", "MouvementStock", "OperationColis");
         assertThat(StatutEmplacement.values())
                 .containsExactly(StatutEmplacement.ACTIF, StatutEmplacement.INACTIF);
         assertThat(TypeMouvement.values()).containsExactly(
                 TypeMouvement.ENTREE, TypeMouvement.SORTIE, TypeMouvement.DEPLACEMENT);
+    }
+
+    @Test
+    void mappeUneAgenceObligatoireSurOperationColis() throws NoSuchFieldException {
+        Field agenceField = OperationColis.class.getDeclaredField("agence");
+
+        assertThat(agenceField.getAnnotation(jakarta.persistence.ManyToOne.class).optional())
+                .isFalse();
+        assertThat(agenceField.getAnnotation(jakarta.persistence.JoinColumn.class).name())
+                .isEqualTo("id_agence");
+        assertThat(agenceField.getAnnotation(jakarta.persistence.JoinColumn.class).nullable())
+                .isFalse();
+        assertThat(agenceField.getAnnotation(jakarta.validation.constraints.NotNull.class))
+                .isNotNull();
+    }
+
+    @Test
+    void refuseDePersisterUneOperationSansAgence() {
+        String suffix = UUID.randomUUID().toString();
+        Agence agence = creerAgence();
+        Lieu lieu = agence.getLieu();
+        Contact contact = new Contact("Nom", "Postnom", "0990000011", "Adresse", lieu);
+        entityManager.persist(contact);
+        Utilisateur utilisateur = new Utilisateur(
+                "Nom", "Postnom", "Prenom", "0990000012",
+                suffix + "@example.test", "hash-test", "ACTIVE", LocalDateTime.now());
+        entityManager.persist(utilisateur);
+        TypeColis typeColis = new TypeColis("Carton-" + suffix, null, "ACTIVE", null);
+        entityManager.persist(typeColis);
+        Expedition expedition = new Expedition(
+                BigDecimal.ZERO, null, contact, agence, utilisateur);
+        entityManager.persist(expedition);
+        Colis colis = new Colis(
+                "COLIS-" + suffix, "Carton", 1, null, "ENREGISTRE",
+                LocalDateTime.now(), null, typeColis, expedition, lieu, contact, null);
+        entityManager.persist(colis);
+        Bus bus = new Bus("BUS-" + suffix.substring(0, 8),
+                "Marque", "Modele", 20, "ACTIF");
+        entityManager.persist(bus);
+        Itineraire itineraire = new Itineraire("Itineraire-" + suffix, null, "ACTIF");
+        entityManager.persist(itineraire);
+        Transport transport = new Transport(
+                "TRANSPORT-" + suffix, null, null, null, null, "EN_COURS",
+                null, bus, itineraire, agence, agence);
+        entityManager.persist(transport);
+        TransportArret arret = new TransportArret(
+                transport, lieu, 1, TypeArret.INTERMEDIAIRE, null, null, null);
+        entityManager.persist(arret);
+        ColisTransport participation = new ColisTransport(
+                colis, transport, arret, 1, null);
+        entityManager.persist(participation);
+        entityManager.flush();
+
+        OperationColis operationSansAgence = new OperationColis(
+                TypeOperation.EMBARQUEMENT, 1, null, participation,
+                utilisateur, null, arret, false, suffix);
+        assertThat(validator.validate(operationSansAgence))
+                .extracting(violation -> violation.getPropertyPath().toString())
+                .contains("agence");
+
+        assertThatThrownBy(() -> {
+            entityManager.persist(operationSansAgence);
+            entityManager.flush();
+        }).isInstanceOfAny(
+                jakarta.validation.ConstraintViolationException.class,
+                PersistenceException.class);
     }
 
     @Test

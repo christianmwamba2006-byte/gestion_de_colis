@@ -280,7 +280,7 @@ class StockRepositoryTest {
         entityManager.persist(participation);
         OperationColis operation = new OperationColis(
                 TypeOperation.EMBARQUEMENT, 1, null, participation,
-                fixture.utilisateur(), arret, false, suffix);
+                fixture.utilisateur(), fixture.agenceUne(), arret, false, suffix);
         entityManager.persist(operation);
         entityManager.flush();
         return operation;
