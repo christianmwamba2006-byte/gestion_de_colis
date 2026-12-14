@@ -3,10 +3,12 @@ package com.ngokaf.service;
 import com.ngokaf.entity.Colis;
 import com.ngokaf.entity.Emplacement;
 import com.ngokaf.entity.MouvementStock;
+import com.ngokaf.entity.OperationColis;
 import com.ngokaf.entity.RemiseColis;
 import com.ngokaf.entity.ResultatTentativeRemise;
 import com.ngokaf.entity.TentativeRemise;
 import com.ngokaf.entity.TypeMouvement;
+import com.ngokaf.entity.TypeOperation;
 import com.ngokaf.entity.Utilisateur;
 import com.ngokaf.repository.ColisRepository;
 import com.ngokaf.repository.MouvementStockRepository;
@@ -17,6 +19,7 @@ import com.ngokaf.security.CurrentUtilisateurService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.PersistenceContext;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 @Service
 public class RemiseColisTransaction {
@@ -44,6 +48,7 @@ public class RemiseColisTransaction {
     private final MouvementStockService mouvementStockService;
     private final CurrentUtilisateurService currentUtilisateurService;
     private final CodeRetraitHmac codeRetraitHmac;
+    private final AffectationService affectationService;
 
     public RemiseColisTransaction(
             ColisRepository colisRepository,
@@ -52,7 +57,8 @@ public class RemiseColisTransaction {
             MouvementStockRepository mouvementStockRepository,
             MouvementStockService mouvementStockService,
             CurrentUtilisateurService currentUtilisateurService,
-            CodeRetraitHmac codeRetraitHmac) {
+            CodeRetraitHmac codeRetraitHmac,
+            AffectationService affectationService) {
         this.colisRepository = colisRepository;
         this.remiseColisRepository = remiseColisRepository;
         this.tentativeRemiseRepository = tentativeRemiseRepository;
@@ -60,6 +66,7 @@ public class RemiseColisTransaction {
         this.mouvementStockService = mouvementStockService;
         this.currentUtilisateurService = currentUtilisateurService;
         this.codeRetraitHmac = codeRetraitHmac;
+        this.affectationService = affectationService;
     }
 
     @Transactional
@@ -70,6 +77,7 @@ public class RemiseColisTransaction {
         Colis colis = colisRepository.findByIdForUpdate(demande.colisId())
                 .orElseThrow(() -> new EntityNotFoundException("Colis introuvable."));
         Utilisateur acteur = currentUtilisateurService.requireAuthenticatedUtilisateur();
+        exigerAutorisationOperationnelle(colis, allocations);
 
         RemiseColis existante = remiseColisRepository
                 .findByCleIdempotence(demande.cleIdempotence())
@@ -153,6 +161,20 @@ public class RemiseColisTransaction {
                     cleIdempotenceMouvement(remise, allocation.getKey()));
         }
         return ResultatRemise.reussite(remise);
+    }
+
+    @Transactional(readOnly = true)
+    public void exigerAutorisationPourRejeu(
+            CreerRemiseRequest demande, Long utilisateurId) {
+        validerDemande(demande);
+        Map<Long, Integer> allocations = normaliserAllocations(demande);
+        Utilisateur acteur = currentUtilisateurService.requireAuthenticatedUtilisateur();
+        if (!Objects.equals(acteur.getId(), utilisateurId)) {
+            throw new AccessDeniedException("L'utilisateur ne peut pas rejouer cette remise.");
+        }
+        Colis colis = colisRepository.findById(demande.colisId())
+                .orElseThrow(() -> new EntityNotFoundException("Colis introuvable."));
+        exigerAutorisationOperationnelle(colis, allocations);
     }
 
     @Transactional(readOnly = true)
@@ -285,6 +307,124 @@ public class RemiseColisTransaction {
                         Long.class)
                 .setParameter("colisId", colisId)
                 .getSingleResult() > 0;
+    }
+
+    private void exigerAutorisationOperationnelle(
+            Colis colis, Map<Long, Integer> allocations) {
+        Long agenceId = determinerAgenceAutorisation(colis, allocations);
+        affectationService.exigerAffectationOperationnelle("AGENT_STOCK", agenceId);
+    }
+
+    private Long determinerAgenceAutorisation(
+            Colis colis, Map<Long, Integer> allocations) {
+        List<MouvementStock> mouvementsStock =
+                mouvementStockRepository.findByColis_IdOrderByDateMouvementAscIdAsc(
+                        colis.getId());
+        if (!mouvementsStock.isEmpty()) {
+            if (allocations.isEmpty()) {
+                throw new AccessDeniedException(
+                        "Les allocations Stock sont obligatoires pour localiser le colis.");
+            }
+            return determinerAgenceAllocations(allocations);
+        }
+
+        Long participationsTransport = entityManager.createQuery(
+                        "select count(ct) from ColisTransport ct "
+                                + "where ct.colis.id = :colisId",
+                        Long.class)
+                .setParameter("colisId", colis.getId())
+                .getSingleResult();
+        OperationColis derniereOperationTransport = null;
+        if (participationsTransport > 0) {
+            List<OperationColis> operations =
+                    entityManager.createQuery(
+                                    "select o from OperationColis o "
+                                            + "where o.colisTransport.colis.id = :colisId "
+                                            + "order by o.dateOperation desc, o.id desc",
+                                    OperationColis.class)
+                            .setParameter("colisId", colis.getId())
+                            .setMaxResults(1)
+                            .getResultList();
+            if (!operations.isEmpty()) {
+                derniereOperationTransport = operations.get(0);
+            }
+        }
+
+        if (!allocations.isEmpty()) {
+            Long agenceAllocationsId = determinerAgenceAllocations(allocations);
+            if (participationsTransport > 0) {
+                if (derniereOperationTransport == null
+                        || derniereOperationTransport.getTypeOperation()
+                        != TypeOperation.DECHARGEMENT) {
+                    throw new AccessDeniedException(
+                            "L'agence du dernier déchargement ne peut pas être déterminée.");
+                }
+                Long agenceDechargementId =
+                        determinerAgenceOperation(derniereOperationTransport);
+                if (!Objects.equals(agenceAllocationsId, agenceDechargementId)) {
+                    throw new AccessDeniedException(
+                            "Les emplacements ne correspondent pas à l'agence du déchargement.");
+                }
+                return agenceDechargementId;
+            }
+            if (participationsTransport == 0
+                    && !Objects.equals(agenceAllocationsId, agenceOrigineId(colis))) {
+                throw new AccessDeniedException(
+                        "L'agence des emplacements ne correspond pas à l'agence d'origine.");
+            }
+            return agenceAllocationsId;
+        }
+
+        if (participationsTransport > 0) {
+            if (derniereOperationTransport == null
+                    || derniereOperationTransport.getTypeOperation()
+                    != TypeOperation.DECHARGEMENT) {
+                throw new AccessDeniedException(
+                        "L'agence du dernier déchargement ne peut pas être déterminée.");
+            }
+            return determinerAgenceOperation(derniereOperationTransport);
+        }
+
+        return agenceOrigineId(colis);
+    }
+
+    private Long determinerAgenceAllocations(Map<Long, Integer> allocations) {
+        Set<Long> agences = new TreeSet<>();
+        for (Long emplacementId : allocations.keySet()) {
+            Emplacement emplacement = entityManager.find(Emplacement.class, emplacementId);
+            if (emplacement == null || emplacement.getAgence() == null
+                    || emplacement.getAgence().getId() == null) {
+                throw new AccessDeniedException(
+                        "L'agence de remise ne peut pas être déterminée.");
+            }
+            agences.add(emplacement.getAgence().getId());
+        }
+        if (agences.size() != 1) {
+            throw new AccessDeniedException(
+                    "Une remise ne peut pas utiliser plusieurs agences.");
+        }
+        return agences.iterator().next();
+    }
+
+    private Long determinerAgenceOperation(OperationColis operation) {
+        Long agenceId = operation.getAgence() == null
+                ? null : operation.getAgence().getId();
+        if (agenceId == null) {
+            throw new AccessDeniedException(
+                    "L'agence du dernier déchargement ne peut pas être déterminée.");
+        }
+        return agenceId;
+    }
+
+    private Long agenceOrigineId(Colis colis) {
+        Long agenceOrigineId = colis.getExpedition() == null
+                || colis.getExpedition().getAgenceOrigine() == null
+                ? null : colis.getExpedition().getAgenceOrigine().getId();
+        if (agenceOrigineId == null) {
+            throw new AccessDeniedException(
+                    "L'agence autorisant la remise ne peut pas être déterminée.");
+        }
+        return agenceOrigineId;
     }
 
     private String cleIdempotenceMouvement(RemiseColis remise, Long emplacementId) {

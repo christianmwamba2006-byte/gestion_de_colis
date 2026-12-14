@@ -6,6 +6,7 @@ import com.ngokaf.repository.RemiseColisRepository;
 import com.ngokaf.repository.RoleRepository;
 import com.ngokaf.security.CodeRetraitHmac;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.FlushModeType;
 import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import java.util.Optional;
@@ -67,6 +69,9 @@ class RemiseColisServiceTest {
 
     @Autowired
     private EmplacementService emplacementService;
+
+    @Autowired
+    private OperationColisService operationColisService;
 
     @Autowired
     private RoleRepository roleRepository;
@@ -134,6 +139,8 @@ class RemiseColisServiceTest {
                 .containsExactlyElementsOf(identifiantsSortiesAvantRejeu);
         assertThat(sorties).extracting(MouvementStock::getQuantite)
                 .containsExactlyInAnyOrder(2, 2);
+        assertThat(soldeUnAvantRejeu).isZero();
+        assertThat(soldeDeuxAvantRejeu).isEqualTo(1L);
         assertThat(mouvementStockRepository.calculerSoldeParColisEtEmplacement(
                 fixture.colisId(), fixture.emplacementUnId())).isEqualTo(soldeUnAvantRejeu);
         assertThat(mouvementStockRepository.calculerSoldeParColisEtEmplacement(
@@ -175,6 +182,402 @@ class RemiseColisServiceTest {
         assertThat(mouvementsDeRemiseApresRefus).isZero();
         assertThat(mouvementsDuColisApresRefus).isEqualTo(1);
         assertThat(soldeApresRefus).isEqualTo(3L);
+    }
+
+    @Test
+    void refuseUnRoleIncorrectSansCreerDeRemiseNiDeTentative() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        affectation(fixture).setRole(obtenirRole("AGENT_ENREGISTREMENT"));
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, "role-refuse-" + UUID.randomUUID()), CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(fixture);
+    }
+
+    @Test
+    void refuseUneAffectationDansUneAutreAgenceSansMutation() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        affectation(fixture).setAgence(creerAgence("autre-agence"));
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, "mauvaise-agence-" + UUID.randomUUID()), CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(fixture);
+    }
+
+    @Test
+    void refuseUneAffectationInactiveOuHorsDeSaPeriodeDeValidite() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        Affectation affectation = affectation(fixture);
+
+        affectation.setStatut("INACTIF");
+        refuserRemiseSansMutation(fixture, "affectation-inactive");
+
+        affectation.setStatut("ACTIF");
+        affectation.setDateDebut(LocalDateTime.now().plusDays(1));
+        refuserRemiseSansMutation(fixture, "affectation-future");
+
+        affectation.setDateDebut(LocalDateTime.of(2020, 1, 1, 0, 0));
+        affectation.setDateFin(LocalDateTime.now().minus(1, ChronoUnit.DAYS));
+        refuserRemiseSansMutation(fixture, "affectation-expiree");
+    }
+
+    @Test
+    void refuseUneRemiseDirecteDepuisUneAgenceInactiveSansMutation() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        entityManager.find(Agence.class, fixture.agenceId()).setStatut("INACTIVE");
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, "direct-agence-inactive-" + UUID.randomUUID()),
+                CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(fixture);
+    }
+
+    @Test
+    void refuseUneRemiseDirecteLorsqueLagenceOrigineEstAbsente() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        FlushModeType modeInitial = entityManager.getFlushMode();
+        entityManager.setFlushMode(FlushModeType.COMMIT);
+        try {
+            entityManager.find(Colis.class, fixture.colisId())
+                    .getExpedition().setAgenceOrigine(null);
+
+            assertThatThrownBy(() -> remiseColisService.remettre(
+                    demande(fixture, 1, "agence-origine-absente-" + UUID.randomUUID()),
+                    CODE_RETRAIT))
+                    .isInstanceOf(AccessDeniedException.class);
+            assertThat(nombreRemises(fixture.colisId())).isZero();
+            assertThat(nombreTentatives(fixture.colisId())).isZero();
+        } finally {
+            entityManager.setFlushMode(modeInitial);
+        }
+    }
+
+    @Test
+    void autoriseUnAdministrateurGlobalEtRefuseUnAdministrateurNonGlobal() {
+        Fixture global = creerFixture(5);
+        authentifier(global.email());
+        Affectation globalAffectation = affectation(global);
+        globalAffectation.setRole(obtenirRole("ADMINISTRATEUR"));
+        globalAffectation.setAgence(null);
+        ajouterStock(global, global.emplacementUnId(), 1);
+
+        ResultatRemise remise = remiseColisService.remettre(
+                demande(global, 1, "admin-global-" + UUID.randomUUID(),
+                        allocation(global.emplacementUnId(), 1)),
+                CODE_RETRAIT);
+        assertThat(remise.estReussie()).isTrue();
+        assertThat(mouvementStockRepository.calculerSoldeParColisEtEmplacement(
+                global.colisId(), global.emplacementUnId())).isZero();
+
+        Fixture local = creerFixture(5);
+        authentifier(local.email());
+        Affectation locale = affectation(local);
+        locale.setRole(obtenirRole("ADMINISTRATEUR"));
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(local, 1, "admin-local-" + UUID.randomUUID()), CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(local);
+    }
+
+    @Test
+    void apresTransportAutoriseUniquementDansLAgenceDuDernierDechargement() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        Agence agenceReception = creerAgence("agence-reception");
+        Emplacement emplacementReception = creerEmplacement(agenceReception, "reception");
+        enregistrerDechargementReel(
+                fixture,
+                entityManager.find(Agence.class, fixture.agenceId()),
+                agenceReception,
+                null,
+                emplacementReception.getId());
+        affectation(fixture).setAgence(
+                entityManager.find(Agence.class, fixture.agenceId()));
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, "dechargement-mauvaise-agence-" + UUID.randomUUID()),
+                CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        affectation(fixture).setAgence(agenceReception);
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, "dechargement-allocation-incoherente-" + UUID.randomUUID(),
+                        allocation(fixture.emplacementUnId(), 1)),
+                CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(fixture);
+
+        affectation(fixture).setAgence(agenceReception);
+        ResultatRemise resultat = remiseColisService.remettre(
+                demande(fixture, 1, "dechargement-bonne-agence-" + UUID.randomUUID(),
+                        allocation(emplacementReception.getId(), 1)),
+                CODE_RETRAIT);
+
+        assertThat(resultat.estReussie()).isTrue();
+        assertThat(nombreRemises(fixture.colisId())).isEqualTo(1);
+        assertThat(mouvementStockRepository.calculerSoldeParColisEtEmplacement(
+                fixture.colisId(), emplacementReception.getId())).isZero();
+        assertThat(mouvementStockRepository.findByRemise_IdOrderByDateMouvementAscIdAsc(
+                resultat.remise().getId())).hasSize(1);
+    }
+
+    @Test
+    void dechargementReelExigeUneAllocationEtLaRemiseSortLeStock() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        Agence agenceReception = entityManager.find(Agence.class, fixture.agenceId());
+        enregistrerDechargementReel(
+                fixture,
+                agenceReception,
+                agenceReception,
+                null,
+                fixture.emplacementUnId());
+        affectation(fixture).setAgence(agenceReception);
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, "dechargement-sans-allocation-" + UUID.randomUUID()),
+                CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(fixture);
+        assertThat(mouvementStockRepository.calculerSoldeParColisEtEmplacement(
+                fixture.colisId(), fixture.emplacementUnId())).isEqualTo(1L);
+    }
+
+    @Test
+    void dechargementReelAvecAllocationValideDiminueLeStock() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        Agence agence = entityManager.find(Agence.class, fixture.agenceId());
+        enregistrerDechargementReel(
+                fixture, agence, agence, null, fixture.emplacementUnId());
+        affectation(fixture).setAgence(agence);
+
+        ResultatRemise resultat = remiseColisService.remettre(
+                demande(fixture, 1, "dechargement-allocation-" + UUID.randomUUID(),
+                        allocation(fixture.emplacementUnId(), 1)),
+                CODE_RETRAIT);
+
+        assertThat(resultat.estReussie()).isTrue();
+        assertThat(nombreRemises(fixture.colisId())).isEqualTo(1);
+        assertThat(mouvementStockRepository.calculerSoldeParColisEtEmplacement(
+                fixture.colisId(), fixture.emplacementUnId())).isZero();
+        assertThat(mouvementStockRepository.findByRemise_IdOrderByDateMouvementAscIdAsc(
+                resultat.remise().getId())).singleElement()
+                .satisfies(mouvement -> {
+                    assertThat(mouvement.getTypeMouvement()).isEqualTo(TypeMouvement.SORTIE);
+                    assertThat(mouvement.getQuantite()).isEqualTo(1);
+                });
+    }
+
+    @Test
+    void mouvementIndependantAvecLaMemeDateQueLeDechargementExigeLesAllocations() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        Agence agenceB = creerAgence("date-egale-agence-b");
+        Emplacement emplacementB = creerEmplacement(agenceB, "date-egale");
+        OperationColis dechargement = enregistrerDechargementReel(
+                fixture,
+                entityManager.find(Agence.class, fixture.agenceId()),
+                entityManager.find(Agence.class, fixture.agenceId()),
+                null,
+                fixture.emplacementUnId());
+
+        transfererStock(fixture, entityManager.find(Agence.class, fixture.agenceId()),
+                fixture.emplacementUnId(), agenceB, emplacementB);
+
+        LocalDateTime dateDechargement = dechargement.getDateOperation();
+        entityManager.createQuery(
+                        "update MouvementStock m set m.dateMouvement = :date "
+                                + "where m.colis.id = :colisId")
+                .setParameter("date", dateDechargement)
+                .setParameter("colisId", fixture.colisId())
+                .executeUpdate();
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, "mouvement-date-egale-sans-allocation-"
+                        + UUID.randomUUID()),
+                CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(fixture);
+
+        affectation(fixture).setAgence(agenceB);
+        ResultatRemise resultat = remiseColisService.remettre(
+                demande(fixture, 1, "mouvement-date-egale-allocation-"
+                        + UUID.randomUUID(), allocation(emplacementB.getId(), 1)),
+                CODE_RETRAIT);
+        assertThat(resultat.estReussie()).isTrue();
+    }
+
+    @Test
+    void plusieursTransfertsEtUnNouveauDechargementRetiennentLeDernierDechargement() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        Agence agenceA = entityManager.find(Agence.class, fixture.agenceId());
+        Emplacement emplacementA = entityManager.find(
+                Emplacement.class, fixture.emplacementUnId());
+        OperationColis premierDechargement = enregistrerDechargementReel(
+                fixture, agenceA, agenceA, null, emplacementA.getId());
+
+        Agence agenceB = creerAgence("transfert-b");
+        Emplacement emplacementB = creerEmplacement(agenceB, "b");
+        transfererStock(fixture, agenceA, emplacementA.getId(), agenceB, emplacementB);
+
+        Agence agenceC = creerAgence("transfert-c");
+        Emplacement emplacementC = creerEmplacement(agenceC, "c");
+        transfererStock(fixture, agenceB, emplacementB.getId(), agenceC, emplacementC);
+        transfererStock(fixture, agenceC, emplacementC.getId(), agenceA, emplacementA);
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, "retour-agence-sans-allocation-" + UUID.randomUUID()),
+                CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(fixture);
+        assertThat(mouvementStockRepository.calculerSoldeParColisEtEmplacement(
+                fixture.colisId(), emplacementA.getId())).isEqualTo(1L);
+
+        OperationColis secondDechargement = enregistrerDechargementReel(
+                fixture, agenceA, agenceA, emplacementA.getId(), emplacementA.getId());
+        assertThat(secondDechargement.getDateOperation())
+                .isAfterOrEqualTo(premierDechargement.getDateOperation());
+
+        affectation(fixture).setAgence(agenceA);
+        ResultatRemise resultat = remiseColisService.remettre(
+                demande(fixture, 1, "dernier-dechargement-apres-retours-"
+                        + UUID.randomUUID(), allocation(emplacementA.getId(), 1)),
+                CODE_RETRAIT);
+
+        assertThat(resultat.estReussie()).isTrue();
+        assertThat(mouvementStockRepository.calculerSoldeParColisEtEmplacement(
+                fixture.colisId(), emplacementA.getId())).isZero();
+    }
+
+    @Test
+    void exigeLesAllocationsApresUnTransfertDeStockEtAutoriseLagenceActuelle() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        Agence agenceActuelle = transfererStockApresDechargement(fixture);
+        long mouvementsAvant = mouvementStockRepository
+                .findByColis_IdOrderByDateMouvementAscIdAsc(fixture.colisId()).size();
+        String statutAvant = entityManager.find(Colis.class, fixture.colisId()).getStatut();
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, "sans-allocation-apres-transfert-" + UUID.randomUUID()),
+                CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(fixture);
+        assertThat(entityManager.find(Colis.class, fixture.colisId()).getStatut())
+                .isEqualTo(statutAvant);
+        assertThat(mouvementStockRepository
+                .findByColis_IdOrderByDateMouvementAscIdAsc(fixture.colisId()))
+                .hasSize((int) mouvementsAvant);
+        assertThat(mouvementStockRepository.calculerSoldeParColisEtEmplacement(
+                fixture.colisId(), fixture.emplacementUnId())).isZero();
+
+        affectation(fixture).setAgence(agenceActuelle);
+        Emplacement emplacementActuel = emplacementPourAgence(agenceActuelle);
+        ResultatRemise remise = remiseColisService.remettre(
+                demande(fixture, 1, "allocation-agence-actuelle-" + UUID.randomUUID(),
+                        allocation(emplacementActuel.getId(), 1)),
+                CODE_RETRAIT);
+
+        assertThat(remise.estReussie()).isTrue();
+        assertThat(mouvementStockRepository.calculerSoldeParColisEtEmplacement(
+                fixture.colisId(), emplacementActuel.getId())).isZero();
+    }
+
+    @Test
+    void refuseLagenceDuDechargementQuandLeStockActuelEstDansUneAutreAgence() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        Agence agenceActuelle = transfererStockApresDechargement(fixture);
+        Emplacement emplacementActuel = emplacementPourAgence(agenceActuelle);
+        affectation(fixture).setAgence(entityManager.find(Agence.class, fixture.agenceId()));
+        long mouvementsAvant = mouvementStockRepository
+                .findByColis_IdOrderByDateMouvementAscIdAsc(fixture.colisId()).size();
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, "agence-dechargement-refusee-" + UUID.randomUUID(),
+                        allocation(emplacementActuel.getId(), 1)),
+                CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+
+        verifierAucuneMutation(fixture);
+        assertThat(mouvementStockRepository
+                .findByColis_IdOrderByDateMouvementAscIdAsc(fixture.colisId()))
+                .hasSize((int) mouvementsAvant);
+        assertThat(mouvementStockRepository.calculerSoldeParColisEtEmplacement(
+                fixture.colisId(), emplacementActuel.getId())).isEqualTo(1L);
+    }
+
+    @Test
+    void refuseUnTransportSansDechargementEnregistre() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        enregistrerParticipationTransportSansOperation(fixture);
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, "sans-dechargement-" + UUID.randomUUID()), CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(fixture);
+    }
+
+    @Test
+    void refuseUneRemiseDeStockDontLesEmplacementsAppartiennentADesAgencesDifferentes() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        Agence autreAgence = creerAgence("agence-stock-divergente");
+        Emplacement emplacementAutreAgence = new Emplacement(
+                "DEPOT-" + UUID.randomUUID(), "Stock autre agence", null,
+                StatutEmplacement.ACTIF, autreAgence);
+        entityManager.persist(emplacementAutreAgence);
+        entityManager.flush();
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 2, "multi-agence-" + UUID.randomUUID(),
+                        allocation(fixture.emplacementUnId(), 1),
+                        allocation(emplacementAutreAgence.getId(), 1)),
+                CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(fixture);
+    }
+
+    @Test
+    void refuseUneRemiseSiLagenceDeLEmplacementNestPasDeterminable() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, "emplacement-absent-" + UUID.randomUUID(),
+                        allocation(Long.MAX_VALUE, 1)),
+                CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(fixture);
+    }
+
+    @Test
+    void refuseLeRejeuApresRetraitDesDroitsDeLagence() {
+        Fixture fixture = creerFixture(5);
+        authentifier(fixture.email());
+        String cle = "rejeu-droit-retire-" + UUID.randomUUID();
+        CreerRemiseRequest demande = demande(fixture, 1, cle);
+        ResultatRemise premiere = remiseColisService.remettre(demande, CODE_RETRAIT);
+        affectation(fixture).setDateFin(LocalDateTime.now().minusDays(1));
+
+        assertThatThrownBy(() -> remiseColisService.remettre(demande, CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(premiere.estReussie()).isTrue();
+        assertThat(nombreRemises(fixture.colisId())).isEqualTo(1);
+        assertThat(nombreTentatives(fixture.colisId())).isZero();
     }
 
     @Test
@@ -678,8 +1081,212 @@ class RemiseColisServiceTest {
                 agence.getId(), "DEPOT-B-" + suffix, "Réserve", null);
         entityManager.flush();
 
-        return new Fixture(colis.getId(), utilisateur.getEmail(),
+        return new Fixture(colis.getId(), utilisateur.getEmail(), agence.getId(),
                 emplacementUn.getId(), emplacementDeux.getId());
+    }
+
+    private Affectation affectation(Fixture fixture) {
+        return entityManager.createQuery(
+                        "select a from Affectation a "
+                                + "where a.utilisateur.email = :email",
+                        Affectation.class)
+                .setParameter("email", fixture.email())
+                .getSingleResult();
+    }
+
+    private Role obtenirRole(String code) {
+        return roleRepository.findByCode(code).orElseGet(() -> {
+            Role role = new Role(code, code, null);
+            entityManager.persist(role);
+            entityManager.flush();
+            return role;
+        });
+    }
+
+    private Agence creerAgence(String suffixe) {
+        String unique = suffixe + "-" + UUID.randomUUID();
+        Lieu lieu = new Lieu("Lieu-" + unique, "VILLE", null);
+        entityManager.persist(lieu);
+        Agence agence = new Agence(
+                "Agence-" + unique, "Adresse", "0991000001", "ACTIVE", lieu);
+        entityManager.persist(agence);
+        entityManager.flush();
+        return agence;
+    }
+
+    private Agence transfererStockApresDechargement(Fixture fixture) {
+        Agence agenceOrigine = entityManager.find(Agence.class, fixture.agenceId());
+        enregistrerDechargementReel(
+                fixture,
+                agenceOrigine,
+                agenceOrigine,
+                null,
+                fixture.emplacementUnId());
+        Agence agenceActuelle = creerAgence("agence-stock-actuelle");
+        Emplacement emplacementActuel = creerEmplacement(agenceActuelle, "stock-actuel");
+        transfererStock(fixture, agenceOrigine, fixture.emplacementUnId(),
+                agenceActuelle, emplacementActuel);
+        return agenceActuelle;
+    }
+
+    private void transfererStock(
+            Fixture fixture,
+            Agence agenceDepart,
+            Long emplacementDepartId,
+            Agence agenceArrivee,
+            Emplacement emplacementArrivee) {
+        affectation(fixture).setAgence(agenceDepart);
+        mouvementStockService.creer(
+                TypeMouvement.SORTIE,
+                fixture.colisId(),
+                1,
+                emplacementDepartId,
+                null,
+                null,
+                null,
+                "transfert-sortie-" + UUID.randomUUID());
+
+        affectation(fixture).setAgence(agenceArrivee);
+        mouvementStockService.creer(
+                TypeMouvement.ENTREE,
+                fixture.colisId(),
+                1,
+                null,
+                emplacementArrivee.getId(),
+                null,
+                null,
+                "transfert-entree-" + UUID.randomUUID());
+    }
+
+    private Emplacement emplacementPourAgence(Agence agence) {
+        return entityManager.createQuery(
+                        "select e from Emplacement e "
+                                + "where e.agence.id = :agenceId order by e.id",
+                        Emplacement.class)
+                .setParameter("agenceId", agence.getId())
+                .setMaxResults(1)
+                .getSingleResult();
+    }
+
+    private Emplacement creerEmplacement(Agence agence, String prefixe) {
+        Emplacement emplacement = new Emplacement(
+                "DEPOT-" + UUID.randomUUID(), prefixe, null,
+                StatutEmplacement.ACTIF, agence);
+        entityManager.persist(emplacement);
+        entityManager.flush();
+        return emplacement;
+    }
+
+    private OperationColis enregistrerDechargementReel(
+            Fixture fixture,
+            Agence agenceDepart,
+            Agence agenceArrivee,
+            Long emplacementEmbarquementId,
+            Long emplacementReceptionId) {
+        String suffixe = UUID.randomUUID().toString();
+        Bus bus = new Bus(
+                "BUS-" + suffixe.substring(0, 12), "Marque", "Modele", 50, "ACTIF");
+        Itineraire itineraire = new Itineraire("Itineraire-" + suffixe, null, "ACTIF");
+        entityManager.persist(bus);
+        entityManager.persist(itineraire);
+        Transport transport = new Transport(
+                "TRANSPORT-" + suffixe, null, null, null, null, "EN_COURS", null,
+                bus, itineraire, agenceDepart, agenceArrivee);
+        entityManager.persist(transport);
+
+        TransportArret arretDepart = new TransportArret(
+                transport, agenceDepart.getLieu(), 1, TypeArret.DEPART,
+                null, null, null);
+        arretDepart.enregistrerPassage(1, LocalDateTime.now());
+        TransportArret arretArrivee = new TransportArret(
+                transport, agenceArrivee.getLieu(), 2, TypeArret.ARRIVEE,
+                null, null, null);
+        entityManager.persist(arretDepart);
+        entityManager.persist(arretArrivee);
+
+        Colis colis = entityManager.find(Colis.class, fixture.colisId());
+        ColisTransport participation = new ColisTransport(
+                colis, transport, arretArrivee, 1, null);
+        entityManager.persist(participation);
+        entityManager.flush();
+
+        affectation(fixture).setAgence(agenceDepart);
+        if (emplacementEmbarquementId == null) {
+            operationColisService.embarquer(
+                    participation.getId(),
+                    arretDepart.getId(),
+                    1,
+                    null,
+                    "embarquement-" + suffixe,
+                    agenceDepart.getId());
+        } else {
+            operationColisService.embarquer(
+                    participation.getId(),
+                    arretDepart.getId(),
+                    1,
+                    emplacementEmbarquementId,
+                    null,
+                    "embarquement-" + suffixe);
+        }
+
+        transport.enregistrerDepartReel();
+        arretArrivee.enregistrerPassage(2, LocalDateTime.now());
+        transport.enregistrerArriveeReelle();
+        entityManager.flush();
+
+        affectation(fixture).setAgence(agenceArrivee);
+        return operationColisService.decharger(
+                participation.getId(),
+                arretArrivee.getId(),
+                1,
+                true,
+                emplacementReceptionId,
+                null,
+                "dechargement-" + suffixe);
+    }
+
+    private void enregistrerParticipationTransportSansOperation(Fixture fixture) {
+        creerParticipationTransport(
+                fixture, entityManager.find(Agence.class, fixture.agenceId()));
+        entityManager.flush();
+    }
+
+    private ColisTransport creerParticipationTransport(Fixture fixture, Agence agenceArrivee) {
+        String suffixe = UUID.randomUUID().toString();
+        Bus bus = new Bus(
+                "BUS-" + suffixe.substring(0, 12), "Marque", "Modele", 50, "ACTIF");
+        Itineraire itineraire = new Itineraire("Itineraire-" + suffixe, null, "ACTIF");
+        entityManager.persist(bus);
+        entityManager.persist(itineraire);
+        Agence agenceOrigine = entityManager.find(Agence.class, fixture.agenceId());
+        Transport transport = new Transport(
+                "TRANSPORT-" + suffixe, null, null, null, null, "EN_COURS", null,
+                bus, itineraire, agenceOrigine, agenceArrivee);
+        entityManager.persist(transport);
+        TransportArret arret = new TransportArret(
+                transport, agenceArrivee.getLieu(), 1, TypeArret.ARRIVEE,
+                null, null, null);
+        arret.enregistrerPassage(1, LocalDateTime.now());
+        entityManager.persist(arret);
+        Colis colis = entityManager.find(Colis.class, fixture.colisId());
+        ColisTransport participation = new ColisTransport(
+                colis, transport, arret, 1, null);
+        entityManager.persist(participation);
+        entityManager.flush();
+        return participation;
+    }
+
+    private void refuserRemiseSansMutation(Fixture fixture, String clePrefixe) {
+        assertThatThrownBy(() -> remiseColisService.remettre(
+                demande(fixture, 1, clePrefixe + "-" + UUID.randomUUID()), CODE_RETRAIT))
+                .isInstanceOf(AccessDeniedException.class);
+        verifierAucuneMutation(fixture);
+    }
+
+    private void verifierAucuneMutation(Fixture fixture) {
+        assertThat(nombreRemises(fixture.colisId())).isZero();
+        assertThat(nombreTentatives(fixture.colisId())).isZero();
+        assertThat(nombreMouvementsLieesAUneRemise(fixture.colisId())).isZero();
     }
 
     private void ajouterStock(Fixture fixture, Long emplacementId, int quantite) {
@@ -748,6 +1355,7 @@ class RemiseColisServiceTest {
     private record Fixture(
             Long colisId,
             String email,
+            Long agenceId,
             Long emplacementUnId,
             Long emplacementDeuxId) {
     }

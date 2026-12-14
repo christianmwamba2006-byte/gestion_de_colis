@@ -36,6 +36,8 @@ public class RemiseColisService {
 
     private ResultatRemise recupererApresConflit(
             CreerRemiseRequest demande, ConflitIdempotenceRemiseException exception) {
+        remiseColisTransaction.exigerAutorisationPourRejeu(
+                demande, exception.getUtilisateurId());
         RemiseColis existante = remiseColisRepository
                 .findByCleIdempotence(demande.cleIdempotence())
                 .orElseThrow(exception::getErreurPersistance);

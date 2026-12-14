@@ -9,6 +9,7 @@ import com.ngokaf.security.CurrentUtilisateurService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.PersistenceContext;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +21,10 @@ import java.util.Objects;
 @Service
 public class TransportService {
 
+    private static final String ROLE_AGENT_ENREGISTREMENT = "AGENT_ENREGISTREMENT";
+    private static final String STATUT_AGENCE_ACTIVE = "ACTIVE";
+    private static final String STATUT_PLANIFIE = "PLANIFIE";
+
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -28,17 +33,20 @@ public class TransportService {
     private final TransportArretRepository transportArretRepository;
     private final JournalAuditRepository journalAuditRepository;
     private final CurrentUtilisateurService currentUtilisateurService;
+    private final AffectationService affectationService;
 
     public TransportService(TransportRepository transportRepository,
                             ArretItineraireRepository arretItineraireRepository,
                             TransportArretRepository transportArretRepository,
                             JournalAuditRepository journalAuditRepository,
-                            CurrentUtilisateurService currentUtilisateurService) {
+                            CurrentUtilisateurService currentUtilisateurService,
+                            AffectationService affectationService) {
         this.transportRepository = transportRepository;
         this.arretItineraireRepository = arretItineraireRepository;
         this.transportArretRepository = transportArretRepository;
         this.journalAuditRepository = journalAuditRepository;
         this.currentUtilisateurService = currentUtilisateurService;
+        this.affectationService = affectationService;
     }
 
     @Transactional
@@ -48,10 +56,6 @@ public class TransportService {
         if (demande.referenceTransport() == null || demande.referenceTransport().isBlank()
                 || demande.referenceTransport().length() > 100) {
             throw new IllegalArgumentException("La référence du transport est invalide.");
-        }
-        if (demande.statut() == null || demande.statut().isBlank()
-                || demande.statut().length() > 50) {
-            throw new IllegalArgumentException("Le statut du transport est obligatoire.");
         }
         if (demande.dateDepartPrevue() != null && demande.dateArriveePrevue() != null
                 && demande.dateArriveePrevue().isBefore(demande.dateDepartPrevue())) {
@@ -66,6 +70,12 @@ public class TransportService {
                 Agence.class, demande.agenceDepartId(), "Agence de départ");
         Agence agenceFinale = requireEntity(
                 Agence.class, demande.agenceFinaleId(), "Agence d'arrivée");
+        affectationService.exigerAffectationOperationnelle(
+                ROLE_AGENT_ENREGISTREMENT, agenceDepart.getId());
+        if (!STATUT_AGENCE_ACTIVE.equals(agenceFinale.getStatut())) {
+            throw new AccessDeniedException(
+                    "Une agence inactive ne peut pas être destination d'un nouveau transport.");
+        }
 
         List<ArretItineraire> arretsPlanifies =
                 arretItineraireRepository.findByItineraire_IdOrderByOrdreArretAsc(
@@ -78,7 +88,7 @@ public class TransportService {
                 null,
                 demande.dateArriveePrevue(),
                 null,
-                demande.statut(),
+                STATUT_PLANIFIE,
                 demande.observations(),
                 bus,
                 itineraire,
@@ -114,6 +124,7 @@ public class TransportService {
         currentUtilisateurService.requireAuthenticatedUtilisateur();
         TransportArret reference = transportArretRepository.findById(arretId)
                 .orElseThrow(() -> new EntityNotFoundException("Arrêt de transport introuvable."));
+        exigerAutorisationOperationnelle(reference.getTransport());
         Transport transport = transportRepository.findByIdForUpdate(
                         reference.getTransport().getId())
                 .orElseThrow(() -> new EntityNotFoundException("Transport introuvable."));
@@ -160,6 +171,7 @@ public class TransportService {
         validerCleIdempotence(cleIdempotence);
         Transport transport = transportRepository.findByIdForUpdate(transportId)
                 .orElseThrow(() -> new EntityNotFoundException("Transport introuvable."));
+        exigerAutorisationOperationnelle(transport);
 
         TransportArret existant = transportArretRepository.findByCleIdempotence(cleIdempotence)
                 .orElse(null);
@@ -193,6 +205,11 @@ public class TransportService {
                         + ", ordreReel=" + ordreReel,
                 acteur));
         return arret;
+    }
+
+    private void exigerAutorisationOperationnelle(Transport transport) {
+        affectationService.exigerAffectationOperationnelle(
+                ROLE_AGENT_ENREGISTREMENT, transport.getAgenceDepart().getId());
     }
 
     private void validerCleIdempotence(String cleIdempotence) {

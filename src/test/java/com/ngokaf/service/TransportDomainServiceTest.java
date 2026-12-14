@@ -5,6 +5,7 @@ import com.ngokaf.repository.JournalAuditRepository;
 import com.ngokaf.repository.MouvementStockRepository;
 import com.ngokaf.repository.RoleRepository;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.PersistenceContext;
 import jakarta.validation.Validator;
 import org.junit.jupiter.api.AfterEach;
@@ -102,6 +103,7 @@ class TransportDomainServiceTest {
 
         Transport transport = transportService.creerTransport(fixture.demandeTransport());
 
+        assertThat(transport.getStatut()).isEqualTo("PLANIFIE");
         assertThat(transport.getDateDepartReelle()).isNull();
         assertThat(transport.getDateArriveeReelle()).isNull();
         assertThat(transport.getArrets()).hasSize(3);
@@ -122,6 +124,62 @@ class TransportDomainServiceTest {
         assertThat(arrivee.getDatePrevue()).isEqualTo(fixture.arriveePrevue);
         assertThat(Itineraire.class.getDeclaredFields())
                 .noneMatch(field -> field.getName().startsWith("agence"));
+    }
+
+    @Test
+    void ignoreLeStatutFourniEtInitialiseToujoursLeTransportCommePlanifie() {
+        Fixture fixture = creerFixture();
+        authentifier(fixture.utilisateur.getEmail());
+
+        Transport transport = transportService.creerTransport(
+                fixture.demandeTransport("TR-" + UUID.randomUUID(), "TERMINE"));
+
+        assertThat(transport.getStatut()).isEqualTo("PLANIFIE");
+    }
+
+    @Test
+    void refuseLaCreationQuandLagenceFinaleEstInactiveSansCreerDeTransport() {
+        Fixture fixture = creerFixture();
+        authentifier(fixture.utilisateur.getEmail());
+        fixture.agenceFinale.setStatut("INACTIVE");
+        entityManager.flush();
+        Long transportsAvant = entityManager.createQuery(
+                "select count(t) from Transport t", Long.class).getSingleResult();
+
+        assertThatThrownBy(() -> transportService.creerTransport(fixture.demandeTransport()))
+                .isInstanceOf(AccessDeniedException.class);
+
+        assertThat(entityManager.createQuery(
+                "select count(t) from Transport t", Long.class).getSingleResult())
+                .isEqualTo(transportsAvant);
+    }
+
+    @Test
+    void refuseLaCreationQuandLagenceFinaleEstInexistanteSansCreerDeTransport() {
+        Fixture fixture = creerFixture();
+        authentifier(fixture.utilisateur.getEmail());
+        Long agenceFinaleInexistanteId = entityManager.createQuery(
+                "select max(a.id) from Agence a", Long.class).getSingleResult() + 1;
+        CreerTransportRequest demande = new CreerTransportRequest(
+                "TR-" + UUID.randomUUID(),
+                fixture.departPrevu,
+                fixture.arriveePrevue,
+                "PLANIFIE",
+                null,
+                fixture.bus.getId(),
+                fixture.itineraire.getId(),
+                fixture.agenceDepart.getId(),
+                agenceFinaleInexistanteId);
+        Long transportsAvant = entityManager.createQuery(
+                "select count(t) from Transport t", Long.class).getSingleResult();
+
+        assertThatThrownBy(() -> transportService.creerTransport(demande))
+                .isInstanceOf(EntityNotFoundException.class)
+                .hasMessage("Agence d'arrivée introuvable.");
+
+        assertThat(entityManager.createQuery(
+                "select count(t) from Transport t", Long.class).getSingleResult())
+                .isEqualTo(transportsAvant);
     }
 
     @Test
@@ -191,6 +249,309 @@ class TransportDomainServiceTest {
         assertThatThrownBy(() -> transportService.ajouterArretHorsItineraire(
                 transport.getId(), fixture.lieuHorsPlan.getId(), UUID.randomUUID().toString()))
                 .isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    void refuseLesOperationsTransportSansAffectationAgentEnregistrement() {
+        Fixture fixture = creerFixture();
+        authentifier(fixture.utilisateur.getEmail());
+        Transport transport = transportService.creerTransport(fixture.demandeTransport());
+        TransportArret depart = transport.getArrets().get(0);
+        Long nombreTransportsAvant = entityManager.createQuery(
+                "select count(t) from Transport t", Long.class).getSingleResult();
+
+        Utilisateur agentStock = creerUtilisateurAvecRole(
+                "AGENT_STOCK", fixture.agenceDepart);
+        authentifier(agentStock.getEmail());
+
+        assertThatThrownBy(() -> transportService.creerTransport(fixture.demandeTransport()))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> transportService.enregistrerPassageArret(depart.getId()))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> transportService.ajouterArretHorsItineraire(
+                transport.getId(), fixture.lieuHorsPlan.getId(), UUID.randomUUID().toString()))
+                .isInstanceOf(AccessDeniedException.class);
+
+        assertThat(entityManager.createQuery(
+                "select count(t) from Transport t", Long.class).getSingleResult())
+                .isEqualTo(nombreTransportsAvant);
+        assertThat(depart.getDateReelle()).isNull();
+        assertThat(entityManager.createQuery(
+                "select count(a) from TransportArret a "
+                        + "where a.transport.id = :transportId and a.estPrevu = false",
+                Long.class)
+                .setParameter("transportId", transport.getId())
+                .getSingleResult()).isZero();
+    }
+
+    @Test
+    void refuseLesOperationsEtLeRejeuDepuisUneAutreAgenceSansCombinerLesRoles() {
+        Fixture fixture = creerFixture();
+        authentifier(fixture.utilisateur.getEmail());
+        Transport transport = transportService.creerTransport(fixture.demandeTransport());
+        TransportArret depart = transport.getArrets().get(0);
+        transportService.enregistrerPassageArret(depart.getId());
+        String cle = UUID.randomUUID().toString();
+        TransportArret arretHorsPlan = transportService.ajouterArretHorsItineraire(
+                transport.getId(), fixture.lieuHorsPlan.getId(), cle);
+
+        Utilisateur agentAutreAgence = creerUtilisateurAvecRole(
+                "AGENT_ENREGISTREMENT", fixture.agenceIntermediaire);
+        ajouterAffectation(agentAutreAgence, "AGENT_STOCK", fixture.agenceDepart);
+        authentifier(agentAutreAgence.getEmail());
+
+        assertThatThrownBy(() -> transportService.creerTransport(fixture.demandeTransport()))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> transportService.enregistrerPassageArret(
+                transport.getArrets().get(1).getId()))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> transportService.ajouterArretHorsItineraire(
+                transport.getId(), fixture.lieuHorsPlan.getId(), cle))
+                .isInstanceOf(AccessDeniedException.class);
+
+        assertThat(depart.getDateReelle()).isNotNull();
+        assertThat(arretHorsPlan.getId()).isNotNull();
+        assertThat(entityManager.createQuery(
+                "select count(a) from TransportArret a "
+                        + "where a.transport.id = :transportId and a.estPrevu = false",
+                Long.class)
+                .setParameter("transportId", transport.getId())
+                .getSingleResult()).isEqualTo(1L);
+    }
+
+    @Test
+    void autoriseAdministrateurGlobalEtRefuseLesNouvellesOperationsSiAgenceInactive() {
+        Fixture fixture = creerFixture();
+        Utilisateur administrateur = creerUtilisateurAvecRole("ADMINISTRATEUR", null);
+        authentifier(administrateur.getEmail());
+
+        Transport transport = transportService.creerTransport(fixture.demandeTransport());
+        assertThat(transport.getStatut()).isEqualTo("PLANIFIE");
+        TransportArret depart = transport.getArrets().get(0);
+        transportService.enregistrerPassageArret(depart.getId());
+        String cle = UUID.randomUUID().toString();
+        TransportArret arretHorsPlan = transportService.ajouterArretHorsItineraire(
+                transport.getId(), fixture.lieuHorsPlan.getId(), cle);
+
+        fixture.agenceDepart.setStatut("INACTIVE");
+        entityManager.flush();
+
+        assertThatThrownBy(() -> transportService.creerTransport(fixture.demandeTransport()))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> transportService.enregistrerPassageArret(depart.getId()))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> transportService.ajouterArretHorsItineraire(
+                transport.getId(), fixture.lieuHorsPlan.getId(), cle))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(arretHorsPlan.getId()).isNotNull();
+        assertThat(entityManager.createQuery(
+                "select count(a) from TransportArret a "
+                        + "where a.transport.id = :transportId and a.estPrevu = false",
+                Long.class)
+                .setParameter("transportId", transport.getId())
+                .getSingleResult()).isEqualTo(1L);
+    }
+
+    @Test
+    void autoriseAgentEnregistrementDansLagenceOrigineEtRefuseLeDoublon() {
+        Fixture fixture = creerFixture();
+        Utilisateur agent = creerUtilisateurAvecRole(
+                "AGENT_ENREGISTREMENT", fixture.agenceDepart);
+        authentifier(agent.getEmail());
+        Transport transport = transportService.creerTransport(fixture.demandeTransport());
+        TransportArret arrivee = transport.getArrets().get(2);
+
+        ColisTransport participation = colisTransportService.creerParticipation(
+                fixture.colis.getId(), transport.getId(), arrivee.getId(), 2, null);
+        Long participationsApresCreation = entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult();
+
+        assertThat(participation.getId()).isNotNull();
+        assertThatThrownBy(() -> colisTransportService.creerParticipation(
+                fixture.colis.getId(), transport.getId(), arrivee.getId(), 2, null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("existe déjà");
+        assertThat(entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult())
+                .isEqualTo(participationsApresCreation);
+    }
+
+    @Test
+    void autoriseAdministrateurGlobalPourCreerUneParticipation() {
+        Fixture fixture = creerFixture();
+        Utilisateur administrateur = creerUtilisateurAvecRole("ADMINISTRATEUR", null);
+        authentifier(administrateur.getEmail());
+        Transport transport = transportService.creerTransport(fixture.demandeTransport());
+
+        ColisTransport participation = colisTransportService.creerParticipation(
+                fixture.colis.getId(), transport.getId(),
+                transport.getArrets().get(2).getId(), 2, null);
+
+        assertThat(participation.getId()).isNotNull();
+    }
+
+    @Test
+    void refuseLaCreationDeParticipationPourUnRoleNonAutorise() {
+        Fixture fixture = creerFixture();
+        authentifier(fixture.utilisateur.getEmail());
+        Transport transport = transportService.creerTransport(fixture.demandeTransport());
+        Utilisateur agentStock = creerUtilisateurAvecRole(
+                "AGENT_STOCK", fixture.agenceDepart);
+        authentifier(agentStock.getEmail());
+        Long participationsAvant = entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult();
+
+        assertThatThrownBy(() -> colisTransportService.creerParticipation(
+                fixture.colis.getId(), transport.getId(),
+                transport.getArrets().get(2).getId(), 2, null))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult())
+                .isEqualTo(participationsAvant);
+    }
+
+    @Test
+    void refuseLeRoleAffecteAuDepartDuTransportSiOrigineExpeditionDifferente() {
+        Fixture fixture = creerFixture();
+        authentifier(fixture.utilisateur.getEmail());
+        Transport transport = transportService.creerTransport(fixture.demandeTransport());
+        fixture.colis.getExpedition().setAgenceOrigine(fixture.agenceFinale);
+        entityManager.flush();
+        Utilisateur agentDepart = creerUtilisateurAvecRole(
+                "AGENT_ENREGISTREMENT", fixture.agenceDepart);
+        authentifier(agentDepart.getEmail());
+        Long participationsAvant = entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult();
+
+        assertThatThrownBy(() -> colisTransportService.creerParticipation(
+                fixture.colis.getId(), transport.getId(),
+                transport.getArrets().get(2).getId(), 2, null))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult())
+                .isEqualTo(participationsAvant);
+    }
+
+    @Test
+    void refuseLeRoleAffecteUniquementALAgenceFinaleDuTransport() {
+        Fixture fixture = creerFixture();
+        authentifier(fixture.utilisateur.getEmail());
+        Transport transport = transportService.creerTransport(fixture.demandeTransport());
+        Utilisateur agentDestination = creerUtilisateurAvecRole(
+                "AGENT_ENREGISTREMENT", fixture.agenceFinale);
+        authentifier(agentDestination.getEmail());
+        Long participationsAvant = entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult();
+
+        assertThatThrownBy(() -> colisTransportService.creerParticipation(
+                fixture.colis.getId(), transport.getId(),
+                transport.getArrets().get(2).getId(), 2, null))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult())
+                .isEqualTo(participationsAvant);
+    }
+
+    @Test
+    void refuseUnAdministrateurAvecUneAffectationAgenceMaisNonGlobale() {
+        Fixture fixture = creerFixture();
+        authentifier(fixture.utilisateur.getEmail());
+        Transport transport = transportService.creerTransport(fixture.demandeTransport());
+        Utilisateur administrateurAgence = creerUtilisateurAvecRole(
+                "ADMINISTRATEUR", fixture.agenceDepart);
+        authentifier(administrateurAgence.getEmail());
+        Long participationsAvant = entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult();
+
+        assertThatThrownBy(() -> colisTransportService.creerParticipation(
+                fixture.colis.getId(), transport.getId(),
+                transport.getArrets().get(2).getId(), 2, null))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult())
+                .isEqualTo(participationsAvant);
+    }
+
+    @Test
+    void refuseUneAffectationExpiree() {
+        Fixture fixture = creerFixture();
+        authentifier(fixture.utilisateur.getEmail());
+        Transport transport = transportService.creerTransport(fixture.demandeTransport());
+        Utilisateur agent = creerUtilisateurAvecRole(
+                "AGENT_ENREGISTREMENT", fixture.agenceDepart);
+        Affectation affectation = entityManager.createQuery(
+                        "select a from Affectation a "
+                                + "where a.utilisateur.id = :utilisateurId "
+                                + "and a.role.code = 'AGENT_ENREGISTREMENT' "
+                                + "and a.agence.id = :agenceId",
+                        Affectation.class)
+                .setParameter("utilisateurId", agent.getId())
+                .setParameter("agenceId", fixture.agenceDepart.getId())
+                .getSingleResult();
+        affectation.setDateFin(LocalDateTime.now().minusDays(1));
+        entityManager.flush();
+        authentifier(agent.getEmail());
+        Long participationsAvant = entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult();
+
+        assertThatThrownBy(() -> colisTransportService.creerParticipation(
+                fixture.colis.getId(), transport.getId(),
+                transport.getArrets().get(2).getId(), 2, null))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult())
+                .isEqualTo(participationsAvant);
+    }
+
+    @Test
+    void refuseUneAffectationInactiveOuUneAgenceOrigineInactive() {
+        Fixture fixture = creerFixture();
+        authentifier(fixture.utilisateur.getEmail());
+        Transport transport = transportService.creerTransport(fixture.demandeTransport());
+        Utilisateur agent = creerUtilisateurAvecRole(
+                "AGENT_ENREGISTREMENT", fixture.agenceDepart);
+        Affectation affectation = entityManager.createQuery(
+                        "select a from Affectation a "
+                                + "where a.utilisateur.id = :utilisateurId "
+                                + "and a.role.code = 'AGENT_ENREGISTREMENT' "
+                                + "and a.agence.id = :agenceId",
+                        Affectation.class)
+                .setParameter("utilisateurId", agent.getId())
+                .setParameter("agenceId", fixture.agenceDepart.getId())
+                .getSingleResult();
+        authentifier(agent.getEmail());
+        Long participationsAvant = entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult();
+        affectation.setStatut("INACTIF");
+        entityManager.flush();
+
+        assertThatThrownBy(() -> colisTransportService.creerParticipation(
+                fixture.colis.getId(), transport.getId(),
+                transport.getArrets().get(2).getId(), 2, null))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult())
+                .isEqualTo(participationsAvant);
+
+        affectation.setStatut("ACTIF");
+        fixture.agenceDepart.setStatut("INACTIVE");
+        entityManager.flush();
+        Long transportsAvant = entityManager.createQuery(
+                "select count(t) from Transport t", Long.class).getSingleResult();
+
+        assertThatThrownBy(() -> transportService.creerTransport(
+                fixture.demandeTransport("TR-" + UUID.randomUUID())))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> colisTransportService.creerParticipation(
+                fixture.colis.getId(), transport.getId(),
+                transport.getArrets().get(2).getId(), 2, null))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(entityManager.createQuery(
+                "select count(t) from Transport t", Long.class).getSingleResult())
+                .isEqualTo(transportsAvant);
+        assertThat(entityManager.createQuery(
+                "select count(p) from ColisTransport p", Long.class).getSingleResult())
+                .isEqualTo(participationsAvant);
     }
 
     @Test
@@ -1310,6 +1671,78 @@ class TransportDomainServiceTest {
         }
     }
 
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void lesVerrousEmpechentDeuxCreationsConcurrentesDeParticipation() throws Exception {
+        TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
+        ParticipationSetup setup = transactionTemplate.execute(status -> {
+            Fixture fixture = creerFixture();
+            authentifier(fixture.utilisateur.getEmail());
+            Transport transport = transportService.creerTransport(fixture.demandeTransport());
+            return new ParticipationSetup(
+                    fixture.colis.getId(),
+                    transport.getId(),
+                    transport.getArrets().get(2).getId(),
+                    fixture.utilisateur.getEmail());
+        });
+        SecurityContextHolder.clearContext();
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch prets = new CountDownLatch(2);
+        CountDownLatch barriereDepart = new CountDownLatch(1);
+        try {
+            List<Future<Boolean>> resultats = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                resultats.add(executor.submit(() -> {
+                    prets.countDown();
+                    try {
+                        if (!barriereDepart.await(5, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("Synchronisation de test expirée.");
+                        }
+                        transactionTemplate.execute(status -> {
+                            authentifier(setup.email());
+                            return colisTransportService.creerParticipation(
+                                    setup.colisId(),
+                                    setup.transportId(),
+                                    setup.arretArriveeId(),
+                                    2,
+                                    null);
+                        });
+                        return true;
+                    } catch (IllegalStateException attendu) {
+                        return false;
+                    } finally {
+                        SecurityContextHolder.clearContext();
+                    }
+                }));
+            }
+            assertThat(prets.await(5, TimeUnit.SECONDS)).isTrue();
+            barriereDepart.countDown();
+            long reussites = resultats.stream()
+                    .filter(resultat -> {
+                        try {
+                            return resultat.get(10, TimeUnit.SECONDS);
+                        } catch (Exception exception) {
+                            throw new AssertionError(exception);
+                        }
+                    })
+                    .count();
+
+            Long participations = transactionTemplate.execute(status ->
+                    entityManager.createQuery(
+                                    "select count(p) from ColisTransport p "
+                                            + "where p.colis.id = :colisId",
+                                    Long.class)
+                            .setParameter("colisId", setup.colisId())
+                            .getSingleResult());
+            assertThat(reussites).isEqualTo(1);
+            assertThat(participations).isEqualTo(1L);
+        } finally {
+            barriereDepart.countDown();
+            executor.shutdownNow();
+        }
+    }
+
     private Fixture creerFixture() {
         return creerFixture(true);
     }
@@ -1347,7 +1780,9 @@ class TransportDomainServiceTest {
                 suffixe + "@example.test", "hash-test", "ACTIF", LocalDateTime.now());
         entityManager.persist(utilisateur);
         ajouterAffectation(utilisateur, agenceDepart);
+        ajouterAffectation(utilisateur, "AGENT_ENREGISTREMENT", agenceDepart);
         ajouterAffectation(utilisateur, agenceFinale);
+        ajouterAffectation(utilisateur, "AGENT_ENREGISTREMENT", agenceFinale);
         if (agenceIntermediaire != null) {
             ajouterAffectation(utilisateur, agenceIntermediaire);
         }
@@ -1383,8 +1818,13 @@ class TransportDomainServiceTest {
     }
 
     private void ajouterAffectation(Utilisateur utilisateur, Agence agence) {
-        Role role = roleRepository.findByCode("AGENT_STOCK").orElseGet(() -> {
-            Role nouveauRole = new Role("AGENT_STOCK", "AGENT_STOCK", null);
+        ajouterAffectation(utilisateur, "AGENT_STOCK", agence);
+    }
+
+    private void ajouterAffectation(
+            Utilisateur utilisateur, String codeRole, Agence agence) {
+        Role role = roleRepository.findByCode(codeRole).orElseGet(() -> {
+            Role nouveauRole = new Role(codeRole, codeRole, null);
             entityManager.persist(nouveauRole);
             return nouveauRole;
         });
@@ -1535,6 +1975,13 @@ class TransportDomainServiceTest {
             TransportArret arrivee) {
     }
 
+    private record ParticipationSetup(
+            Long colisId,
+            Long transportId,
+            Long arretArriveeId,
+            String email) {
+    }
+
     private record Fixture(
             Utilisateur utilisateur,
             Bus bus,
@@ -1552,8 +1999,12 @@ class TransportDomainServiceTest {
         }
 
         CreerTransportRequest demandeTransport(String reference) {
+            return demandeTransport(reference, "PLANIFIE");
+        }
+
+        CreerTransportRequest demandeTransport(String reference, String statut) {
             return new CreerTransportRequest(
-                    reference, departPrevu, arriveePrevue, "PLANIFIE", null,
+                    reference, departPrevu, arriveePrevue, statut, null,
                     bus.getId(), itineraire.getId(), agenceDepart.getId(), agenceFinale.getId());
         }
     }
