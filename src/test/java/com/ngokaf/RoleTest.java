@@ -14,6 +14,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -40,6 +41,24 @@ class RoleTest {
         assertThat(role.getLibelle()).isEqualTo("Administrateur");
         assertThat(role.getDescription()).isEqualTo("Accès complet");
         
+    }
+
+    @Test
+    void prepareLesQuatreCodesCanoniques() {
+        List<String> codes = List.of(
+                "ADMINISTRATEUR",
+                "AGENT_ENREGISTREMENT",
+                "AGENT_STOCK",
+                "RESPONSABLE_AGENCE");
+
+        for (String code : codes) {
+            entityManager.persist(new Role(code, code, null));
+        }
+        entityManager.flush();
+
+        assertThat(roleRepository.findAll())
+                .extracting(Role::getCode)
+                .containsExactlyInAnyOrderElementsOf(codes);
     }
 
     @Test
@@ -96,7 +115,7 @@ class RoleTest {
         entityManager.flush();
 
         Affectation affectation = new Affectation(
-                null, null, "ACTIF", utilisateur, role, null);
+                LocalDateTime.of(2026, 1, 1, 0, 0), null, "ACTIF", utilisateur, role, null);
         entityManager.persist(affectation);
         entityManager.flush();
 

@@ -1,6 +1,7 @@
 package com.ngokaf.entity;
 
 import jakarta.persistence.*;
+import jakarta.validation.constraints.NotNull;
 import org.hibernate.proxy.HibernateProxy;
 
 import java.time.LocalDateTime;
@@ -21,10 +22,11 @@ public class Affectation {
     @Column(name = "id_affectation")
     private Long id;
 
-    @Column(name = "date_debut")
+    @NotNull
+    @Column(name = "date_debut", nullable = false)
     private LocalDateTime dateDebut;
 
-    @Column(name = "date_fin")
+    @Column(name = "date_fin", nullable = true)
     private LocalDateTime dateFin;
 
     @Column(name = "statut", nullable = false, length = 50)

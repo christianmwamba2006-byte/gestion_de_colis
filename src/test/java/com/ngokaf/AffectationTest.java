@@ -5,12 +5,14 @@ import com.ngokaf.entity.Agence;
 import com.ngokaf.entity.Lieu;
 import com.ngokaf.entity.Role;
 import com.ngokaf.entity.Utilisateur;
+import jakarta.validation.Validator;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.hibernate.exception.ConstraintViolationException;
 import org.hibernate.proxy.HibernateProxy;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,6 +30,9 @@ class AffectationTest {
 
     @PersistenceContext
     private EntityManager entityManager;
+
+    @Autowired
+    private Validator validator;
 
     @Test
     void persisteUneAffectationAvecUtilisateurRoleEtAgence() {
@@ -61,7 +66,7 @@ class AffectationTest {
         Role role = persisteRole("ADMINISTRATEUR");
 
         Affectation affectation = new Affectation(
-                null, null, "ACTIF", utilisateur, role, null);
+                LocalDateTime.of(2026, 1, 1, 0, 0), null, "ACTIF", utilisateur, role, null);
         entityManager.persist(affectation);
         entityManager.flush();
 
@@ -98,7 +103,7 @@ class AffectationTest {
     @Test
     void conserveExactementLeStatutActif() {
         Affectation affectation = new Affectation(
-                null,
+                LocalDateTime.of(2026, 1, 1, 0, 0),
                 null,
                 "ACTIF",
                 persisteUtilisateur(),
@@ -117,7 +122,8 @@ class AffectationTest {
     @Test
     void refuseUneAffectationSansUtilisateur() {
         Affectation affectation = new Affectation(
-                null, null, "ACTIF", null, persisteRole("AGENT_STOCK"), null);
+                LocalDateTime.of(2026, 1, 1, 0, 0), null, "ACTIF", null,
+                persisteRole("AGENT_STOCK"), null);
 
         assertThatThrownBy(() -> {
             entityManager.persist(affectation);
@@ -135,7 +141,7 @@ class AffectationTest {
     @Test
     void refuseUneAffectationSansRole() {
         Affectation affectation = new Affectation(
-                null, null, "ACTIF", persisteUtilisateur(), null, null);
+                LocalDateTime.of(2026, 1, 1, 0, 0), null, "ACTIF", persisteUtilisateur(), null, null);
 
         assertThatThrownBy(() -> {
             entityManager.persist(affectation);
@@ -161,9 +167,20 @@ class AffectationTest {
     }
 
     @Test
+    void refuseUneAffectationSansDateDeDebut() {
+        Affectation affectation = new Affectation(
+                null, null, "ACTIF", null, null, null);
+
+        assertThat(validator.validate(affectation))
+                .anySatisfy(violation -> assertThat(violation.getPropertyPath().toString())
+                        .isEqualTo("dateDebut"));
+    }
+
+    @Test
     void compareDansLesDeuxSensUneAffectationEtSaVersionRechargee() {
         Affectation affectation = new Affectation(
-                null, null, "ACTIF", persisteUtilisateur(), persisteRole("AGENT_STOCK"), null);
+                LocalDateTime.of(2026, 1, 1, 0, 0), null, "ACTIF", persisteUtilisateur(),
+                persisteRole("AGENT_STOCK"), null);
         entityManager.persist(affectation);
         entityManager.flush();
 
@@ -180,7 +197,8 @@ class AffectationTest {
     @Test
     void compareDansLesDeuxSensUneAffectationEtSonProxy() {
         Affectation affectation = new Affectation(
-                null, null, "ACTIF", persisteUtilisateur(), persisteRole("ADMINISTRATEUR"), null);
+                LocalDateTime.of(2026, 1, 1, 0, 0), null, "ACTIF", persisteUtilisateur(),
+                persisteRole("ADMINISTRATEUR"), null);
         entityManager.persist(affectation);
         entityManager.flush();
 
@@ -197,7 +215,8 @@ class AffectationTest {
     @Test
     void conserveLeHashCodeAvantEtApresPersistance() {
         Affectation affectation = new Affectation(
-                null, null, "ACTIF", persisteUtilisateur(), persisteRole("AGENT_ENREGISTREMENT"), null);
+                LocalDateTime.of(2026, 1, 1, 0, 0), null, "ACTIF", persisteUtilisateur(),
+                persisteRole("AGENT_ENREGISTREMENT"), null);
         int hashAvantPersistance = affectation.hashCode();
 
         entityManager.persist(affectation);
@@ -210,7 +229,8 @@ class AffectationTest {
     @Test
     void resteTrouvableDansUnHashSetApresPersistance() {
         Affectation affectation = new Affectation(
-                null, null, "ACTIF", persisteUtilisateur(), persisteRole("RESPONSABLE_AGENCE"), null);
+                LocalDateTime.of(2026, 1, 1, 0, 0), null, "ACTIF", persisteUtilisateur(),
+                persisteRole("RESPONSABLE_AGENCE"), null);
         HashSet<Affectation> affectations = new HashSet<>();
         affectations.add(affectation);
 

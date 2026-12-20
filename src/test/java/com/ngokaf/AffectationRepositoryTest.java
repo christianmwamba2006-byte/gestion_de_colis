@@ -26,6 +26,8 @@ class AffectationRepositoryTest {
 
     private static final LocalDateTime INSTANT_RECHERCHE =
             LocalDateTime.of(2026, 6, 15, 12, 0);
+    private static final LocalDateTime DATE_DEBUT_HISTORIQUE =
+            LocalDateTime.of(2026, 1, 1, 0, 0);
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -41,10 +43,10 @@ class AffectationRepositoryTest {
         Role roleEnregistrement = persisteRole("AGENT_ENREGISTREMENT");
 
         Affectation premiere = persisteAffectation(
-                utilisateur, roleStock, null, "ACTIF", null, null);
+                utilisateur, roleStock, null, "ACTIF", DATE_DEBUT_HISTORIQUE, null);
         Affectation deuxieme = persisteAffectation(
-                utilisateur, roleEnregistrement, null, "INACTIF", null, null);
-        persisteAffectation(autreUtilisateur, roleStock, null, "ACTIF", null, null);
+                utilisateur, roleEnregistrement, null, "INACTIF", DATE_DEBUT_HISTORIQUE, null);
+        persisteAffectation(autreUtilisateur, roleStock, null, "ACTIF", DATE_DEBUT_HISTORIQUE, null);
         entityManager.flush();
 
         assertThat(affectationRepository.findByUtilisateur_Id(utilisateur.getId()))
@@ -59,9 +61,9 @@ class AffectationRepositoryTest {
         Role role = persisteRole("AGENT_STOCK");
 
         Affectation active = persisteAffectation(
-                utilisateur, role, null, "ACTIF", null, null);
-        persisteAffectation(utilisateur, role, null, "INACTIF", null, null);
-        persisteAffectation(autreUtilisateur, role, null, "ACTIF", null, null);
+                utilisateur, role, null, "ACTIF", DATE_DEBUT_HISTORIQUE, null);
+        persisteAffectation(utilisateur, role, null, "INACTIF", DATE_DEBUT_HISTORIQUE, null);
+        persisteAffectation(autreUtilisateur, role, null, "ACTIF", DATE_DEBUT_HISTORIQUE, null);
         entityManager.flush();
 
         assertThat(affectationRepository.findByUtilisateur_IdAndStatut(
@@ -78,9 +80,9 @@ class AffectationRepositoryTest {
         Agence autreAgence = persisteAgence();
 
         Affectation attendue = persisteAffectation(
-                utilisateur, role, agenceDemandee, "ACTIF", null, null);
-        persisteAffectation(utilisateur, role, autreAgence, "ACTIF", null, null);
-        persisteAffectation(utilisateur, role, null, "ACTIF", null, null);
+                utilisateur, role, agenceDemandee, "ACTIF", DATE_DEBUT_HISTORIQUE, null);
+        persisteAffectation(utilisateur, role, autreAgence, "ACTIF", DATE_DEBUT_HISTORIQUE, null);
+        persisteAffectation(utilisateur, role, null, "ACTIF", DATE_DEBUT_HISTORIQUE, null);
         entityManager.flush();
 
         assertThat(affectationRepository.findByAgence_Id(agenceDemandee.getId()))
@@ -95,8 +97,8 @@ class AffectationRepositoryTest {
         Role autreRole = persisteRole("RESPONSABLE_AGENCE");
 
         Affectation attendue = persisteAffectation(
-                utilisateur, roleDemande, null, "ACTIF", null, null);
-        persisteAffectation(utilisateur, autreRole, null, "ACTIF", null, null);
+                utilisateur, roleDemande, null, "ACTIF", DATE_DEBUT_HISTORIQUE, null);
+        persisteAffectation(utilisateur, autreRole, null, "ACTIF", DATE_DEBUT_HISTORIQUE, null);
         entityManager.flush();
 
         assertThat(affectationRepository.findByRole_Id(roleDemande.getId()))
@@ -178,20 +180,6 @@ class AffectationRepositoryTest {
                 utilisateur.getId(), "ACTIF", INSTANT_RECHERCHE))
                 .extracting(Affectation::getId)
                 .containsExactly(sansDateDeFin.getId());
-    }
-
-    @Test
-    void findValidesAExclutUneDateDeDebutNulle() {
-        Utilisateur utilisateur = persisteUtilisateur();
-        Role role = persisteRole("AGENT_STOCK");
-        persisteAffectation(
-                utilisateur, role, null, "ACTIF", null, INSTANT_RECHERCHE.plusHours(1));
-        entityManager.flush();
-
-        assertThat(affectationRepository.findValidesA(
-                utilisateur.getId(), "ACTIF", INSTANT_RECHERCHE))
-                .extracting(Affectation::getId)
-                .isEmpty();
     }
 
     @Test
