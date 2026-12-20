@@ -71,19 +71,19 @@ public class Notification {
 
     public Notification(TypeNotification typeNotification, String contenu,
                         Utilisateur destinataire, String cleIdempotence,
-                        TypeSourceNotification typeSource, Long idSource) {
+                        TypeSourceNotification typeSource, Long idSource,
+                        LocalDateTime dateCreation) {
         this.typeNotification = typeNotification;
         this.contenu = contenu;
         this.destinataire = destinataire;
         this.cleIdempotence = cleIdempotence;
         this.typeSource = typeSource;
         this.idSource = idSource;
+        this.dateCreation = dateCreation;
     }
 
     @PrePersist
     private void initialiserValeursParDefaut() {
-        if (dateCreation == null)
-            dateCreation = LocalDateTime.now();
         if (statut == null)
             statut = StatutNotification.NON_LUE;
         if (canal == null)
@@ -104,9 +104,9 @@ public class Notification {
         return (typeSource == null) == (idSource == null);
     }
 
-    public void marquerCommeLue() {
+    public void marquerCommeLue(LocalDateTime dateLecture) {
         if (statut == StatutNotification.NON_LUE) {
-            dateLecture = LocalDateTime.now();
+            this.dateLecture = dateLecture;
             statut = StatutNotification.LUE;
         }
     }

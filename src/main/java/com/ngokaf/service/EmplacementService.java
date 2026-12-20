@@ -17,6 +17,8 @@ import jakarta.validation.Validator;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -34,18 +36,21 @@ public class EmplacementService {
     private final CurrentUtilisateurService currentUtilisateurService;
     private final AffectationService affectationService;
     private final Validator validator;
+    private final Clock clock;
 
     public EmplacementService(
             EmplacementRepository emplacementRepository,
             JournalAuditRepository journalAuditRepository,
             CurrentUtilisateurService currentUtilisateurService,
             AffectationService affectationService,
-            Validator validator) {
+            Validator validator,
+            Clock clock) {
         this.emplacementRepository = emplacementRepository;
         this.journalAuditRepository = journalAuditRepository;
         this.currentUtilisateurService = currentUtilisateurService;
         this.affectationService = affectationService;
         this.validator = validator;
+        this.clock = clock;
     }
 
     @Transactional
@@ -69,7 +74,8 @@ public class EmplacementService {
                 null,
                 detailsAudit(emplacement, "descriptionPresente="
                         + (description != null && !description.isBlank())),
-                acteur));
+                acteur,
+                LocalDateTime.now(clock)));
         return emplacement;
     }
 
@@ -141,7 +147,8 @@ public class EmplacementService {
                 emplacement.getId(),
                 ancienneValeur,
                 detailsAudit(emplacement, "descriptionModifiee=" + descriptionModifiee),
-                acteur));
+                acteur,
+                LocalDateTime.now(clock)));
         return emplacement;
     }
 
@@ -164,7 +171,8 @@ public class EmplacementService {
                 emplacement.getId(),
                 "statut=ACTIF",
                 "statut=INACTIF",
-                acteur));
+                acteur,
+                LocalDateTime.now(clock)));
         return emplacement;
     }
 

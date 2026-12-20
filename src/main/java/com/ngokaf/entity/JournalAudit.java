@@ -57,19 +57,15 @@ public class JournalAudit {
 
     public JournalAudit(TypeActionAudit typeAction, String entiteCible,
                         Long identifiantCible, String ancienneValeur,
-                        String nouvelleValeur, Utilisateur utilisateur) {
+                        String nouvelleValeur, Utilisateur utilisateur,
+                        LocalDateTime dateAction) {
         this.typeAction = typeAction;
         this.entiteCible = entiteCible;
         this.identifiantCible = identifiantCible;
         this.ancienneValeur = ancienneValeur;
         this.nouvelleValeur = nouvelleValeur;
         this.utilisateur = utilisateur;
-    }
-
-    @PrePersist
-    private void definirDateAction() {
-        if (dateAction == null)
-            dateAction = LocalDateTime.now();
+        this.dateAction = dateAction;
     }
 
     public Long getId() {

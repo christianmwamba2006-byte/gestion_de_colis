@@ -299,7 +299,7 @@ class EmplacementServiceTest {
         Utilisateur utilisateur = entityManager.find(Utilisateur.class, fixture.utilisateurId());
         MouvementStock mouvement = new MouvementStock(
                 5, TypeMouvement.ENTREE, null, colis, utilisateur,
-                null, emplacement, null, null, UUID.randomUUID().toString());
+                null, emplacement, null, null, UUID.randomUUID().toString(), LocalDateTime.now());
         entityManager.persist(mouvement);
         entityManager.flush();
 
@@ -449,7 +449,7 @@ class EmplacementServiceTest {
         TypeColis typeColis = new TypeColis("Type-" + suffix, null, "ACTIVE", null);
         entityManager.persist(typeColis);
         Expedition expedition = new Expedition(
-                BigDecimal.ZERO, null, contact, agence, utilisateur);
+                BigDecimal.ZERO, null, contact, agence, utilisateur, LocalDateTime.now());
         entityManager.persist(expedition);
         Colis colis = new Colis(
                 "COLIS-" + suffix, "Carton", 10, null, "ENREGISTRE",

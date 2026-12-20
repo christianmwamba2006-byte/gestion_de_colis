@@ -59,17 +59,14 @@ public class Expedition {
     }
 
     public Expedition(BigDecimal montantTransport, String observations, Contact expediteur,
-                      Agence agenceOrigine, Utilisateur utilisateurEnregistreur) {
+                      Agence agenceOrigine, Utilisateur utilisateurEnregistreur,
+                      LocalDateTime dateEnregistrement) {
         this.montantTransport = montantTransport;
         this.observations = observations;
         this.expediteur = expediteur;
         this.agenceOrigine = agenceOrigine;
         this.utilisateurEnregistreur = utilisateurEnregistreur;
-    }
-
-    @PrePersist
-    private void definirDateEnregistrement() {
-        dateEnregistrement = LocalDateTime.now();
+        this.dateEnregistrement = dateEnregistrement;
     }
 
     public Long getId() {

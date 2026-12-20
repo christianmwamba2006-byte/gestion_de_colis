@@ -1066,7 +1066,7 @@ class RemiseColisServiceTest {
         TypeColis typeColis = new TypeColis("Type-" + suffix, null, "ACTIVE", null);
         entityManager.persist(typeColis);
         Expedition expedition = new Expedition(
-                BigDecimal.ZERO, null, contact, agence, utilisateur);
+                BigDecimal.ZERO, null, contact, agence, utilisateur, LocalDateTime.now());
         entityManager.persist(expedition);
         Colis colis = new Colis(
                 "COLIS-" + suffix, "Carton", quantiteColis, null, "ENREGISTRE",
@@ -1229,9 +1229,10 @@ class RemiseColisServiceTest {
                     "embarquement-" + suffixe);
         }
 
-        transport.enregistrerDepartReel();
-        arretArrivee.enregistrerPassage(2, LocalDateTime.now());
-        transport.enregistrerArriveeReelle();
+        LocalDateTime maintenantDepart = LocalDateTime.now();
+        transport.enregistrerDepartReel(maintenantDepart);
+        arretArrivee.enregistrerPassage(2, maintenantDepart);
+        transport.enregistrerArriveeReelle(maintenantDepart);
         entityManager.flush();
 
         affectation(fixture).setAgence(agenceArrivee);

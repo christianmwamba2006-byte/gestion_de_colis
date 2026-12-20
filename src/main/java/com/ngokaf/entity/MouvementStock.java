@@ -92,7 +92,7 @@ public class MouvementStock {
                           String observations, Colis colis, Utilisateur utilisateur,
                           Emplacement emplacementDepart, Emplacement emplacementArrivee,
                           OperationColis operation, RemiseColis remise,
-                          String cleIdempotence) {
+                          String cleIdempotence, LocalDateTime dateMouvement) {
         this.quantite = quantite;
         this.typeMouvement = typeMouvement;
         this.observations = observations;
@@ -103,11 +103,7 @@ public class MouvementStock {
         this.operation = operation;
         this.remise = remise;
         this.cleIdempotence = cleIdempotence;
-    }
-
-    @PrePersist
-    private void definirDateMouvement() {
-        dateMouvement = LocalDateTime.now();
+        this.dateMouvement = dateMouvement;
     }
 
     public Long getId() {

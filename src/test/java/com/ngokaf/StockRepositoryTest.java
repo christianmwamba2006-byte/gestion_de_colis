@@ -232,7 +232,7 @@ class StockRepositoryTest {
                 "Type-" + suffix, null, "ACTIVE", null);
         entityManager.persist(typeColis);
         Expedition expedition = new Expedition(
-                BigDecimal.ZERO, null, contact, agenceUne, utilisateur);
+                BigDecimal.ZERO, null, contact, agenceUne, utilisateur, LocalDateTime.now());
         entityManager.persist(expedition);
         entityManager.flush();
 
@@ -256,7 +256,7 @@ class StockRepositoryTest {
             OperationColis operation, RemiseColis remise) {
         MouvementStock mouvement = new MouvementStock(
                 quantite, type, null, colis, fixture.utilisateur(), depart,
-                arrivee, operation, remise, UUID.randomUUID().toString());
+                arrivee, operation, remise, UUID.randomUUID().toString(), LocalDateTime.now());
         entityManager.persist(mouvement);
         return mouvement;
     }
@@ -280,7 +280,7 @@ class StockRepositoryTest {
         entityManager.persist(participation);
         OperationColis operation = new OperationColis(
                 TypeOperation.EMBARQUEMENT, 1, null, participation,
-                fixture.utilisateur(), fixture.agenceUne(), arret, false, suffix);
+                fixture.utilisateur(), fixture.agenceUne(), arret, false, suffix, LocalDateTime.now());
         entityManager.persist(operation);
         entityManager.flush();
         return operation;

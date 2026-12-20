@@ -12,6 +12,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.SQLException;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -37,18 +39,21 @@ public class MouvementStockTransaction {
     private final MouvementStockRepository mouvementStockRepository;
     private final CurrentUtilisateurService currentUtilisateurService;
     private final AffectationService affectationService;
+    private final Clock clock;
 
     public MouvementStockTransaction(
             ColisRepository colisRepository,
             EmplacementRepository emplacementRepository,
             MouvementStockRepository mouvementStockRepository,
             CurrentUtilisateurService currentUtilisateurService,
-            AffectationService affectationService) {
+            AffectationService affectationService,
+            Clock clock) {
         this.colisRepository = colisRepository;
         this.emplacementRepository = emplacementRepository;
         this.mouvementStockRepository = mouvementStockRepository;
         this.currentUtilisateurService = currentUtilisateurService;
         this.affectationService = affectationService;
+        this.clock = clock;
     }
 
     @Transactional
@@ -125,7 +130,7 @@ public class MouvementStockTransaction {
 
         MouvementStock mouvement = new MouvementStock(
                 quantite, typeMouvement, null, colis, acteur, depart, arrivee,
-                operation, remise, cleIdempotence);
+                operation, remise, cleIdempotence, LocalDateTime.now(clock));
         try {
             mouvementStockRepository.save(mouvement);
             entityManager.flush();

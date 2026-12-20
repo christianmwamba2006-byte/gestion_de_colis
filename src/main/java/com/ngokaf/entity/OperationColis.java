@@ -76,7 +76,8 @@ public class OperationColis {
     public OperationColis(TypeOperation typeOperation, Integer quantiteConcernee,
                           String observations, ColisTransport colisTransport,
                           Utilisateur utilisateur, Agence agence, TransportArret transportArret,
-                          boolean clotureParticipation, String cleIdempotence) {
+                          boolean clotureParticipation, String cleIdempotence,
+                          LocalDateTime dateOperation) {
         this.typeOperation = typeOperation;
         this.quantiteConcernee = quantiteConcernee;
         this.observations = observations;
@@ -86,11 +87,7 @@ public class OperationColis {
         this.transportArret = transportArret;
         this.clotureParticipation = clotureParticipation;
         this.cleIdempotence = cleIdempotence;
-    }
-
-    @PrePersist
-    private void definirDateOperation() {
-        dateOperation = LocalDateTime.now();
+        this.dateOperation = dateOperation;
     }
 
     public Long getId() {

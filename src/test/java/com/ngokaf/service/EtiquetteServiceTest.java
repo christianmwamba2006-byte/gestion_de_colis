@@ -186,7 +186,8 @@ class EtiquetteServiceTest {
         Etiquette doublon = new Etiquette(
                 premiere.getReferenceQr(),
                 entityManager.getReference(Colis.class, fixture.colisId()),
-                entityManager.getReference(FormatEtiquette.class, fixture.formatParDefautId()));
+                entityManager.getReference(FormatEtiquette.class, fixture.formatParDefautId()),
+                LocalDateTime.now());
 
         assertThatThrownBy(() -> {
             entityManager.persist(doublon);
@@ -196,7 +197,7 @@ class EtiquetteServiceTest {
 
     @Test
     void lesRelationsObligatoiresSontValideesEtEstActiveEstAbsent() {
-        Etiquette etiquette = new Etiquette("qr-test", null, null);
+        Etiquette etiquette = new Etiquette("qr-test", null, null, LocalDateTime.now());
 
         assertThat(validator.validate(etiquette))
                 .extracting(violation -> violation.getPropertyPath().toString())
@@ -257,7 +258,7 @@ class EtiquetteServiceTest {
                 "ADMINISTRATEUR".equals(codeRole) ? null : agenceAffectation));
 
         Expedition expedition = new Expedition(
-                BigDecimal.ZERO, null, contact, agence, utilisateur);
+                BigDecimal.ZERO, null, contact, agence, utilisateur, LocalDateTime.now());
         entityManager.persist(expedition);
 
         FormatEtiquette formatParDefaut = new FormatEtiquette(

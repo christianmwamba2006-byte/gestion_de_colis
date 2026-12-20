@@ -15,6 +15,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -38,6 +39,7 @@ public class OperationColisService {
     private final CurrentUtilisateurService currentUtilisateurService;
     private final MouvementStockService mouvementStockService;
     private final AffectationService affectationService;
+    private final Clock clock;
 
     public OperationColisService(ColisRepository colisRepository,
                                  ColisTransportRepository colisTransportRepository,
@@ -47,7 +49,8 @@ public class OperationColisService {
                                  OperationColisRepository operationColisRepository,
                                  CurrentUtilisateurService currentUtilisateurService,
                                  MouvementStockService mouvementStockService,
-                                 AffectationService affectationService) {
+                                 AffectationService affectationService,
+                                 Clock clock) {
         this.colisRepository = colisRepository;
         this.colisTransportRepository = colisTransportRepository;
         this.emplacementRepository = emplacementRepository;
@@ -57,6 +60,7 @@ public class OperationColisService {
         this.currentUtilisateurService = currentUtilisateurService;
         this.mouvementStockService = mouvementStockService;
         this.affectationService = affectationService;
+        this.clock = clock;
     }
 
     @Transactional
@@ -226,6 +230,7 @@ public class OperationColisService {
                     "Un déchargement définitif doit ramener le solde à bord à zéro.");
         }
 
+        LocalDateTime maintenant = LocalDateTime.now(clock);
         OperationColis operation = new OperationColis(
                 TypeOperation.DECHARGEMENT,
                 quantite,
@@ -235,8 +240,8 @@ public class OperationColisService {
                 agence,
                 arret,
                 definitif,
-                cleIdempotence);
-        LocalDateTime maintenant = LocalDateTime.now();
+                cleIdempotence,
+                maintenant);
         participation.enregistrerDechargement(maintenant, definitif, arret);
         operationColisRepository.save(operation);
         enregistrerMouvementStock(operation, emplacementStockId);
@@ -272,10 +277,11 @@ public class OperationColisService {
             throw new IllegalArgumentException(
                     "L'embarquement dépasserait la quantité maximale prévue à bord.");
         }
-        LocalDateTime maintenant = LocalDateTime.now();
+        LocalDateTime maintenant = LocalDateTime.now(clock);
         OperationColis operation = new OperationColis(
                 type, quantite, observations, participation, acteur, agence, arret, false,
-                cleIdempotence);
+                cleIdempotence,
+                maintenant);
         participation.enregistrerEmbarquement(maintenant);
         operationColisRepository.save(operation);
         enregistrerMouvementStock(operation, emplacementStockId);

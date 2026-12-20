@@ -13,6 +13,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,19 +35,22 @@ public class TransportService {
     private final JournalAuditRepository journalAuditRepository;
     private final CurrentUtilisateurService currentUtilisateurService;
     private final AffectationService affectationService;
+    private final Clock clock;
 
     public TransportService(TransportRepository transportRepository,
                             ArretItineraireRepository arretItineraireRepository,
                             TransportArretRepository transportArretRepository,
                             JournalAuditRepository journalAuditRepository,
                             CurrentUtilisateurService currentUtilisateurService,
-                            AffectationService affectationService) {
+                            AffectationService affectationService,
+                            Clock clock) {
         this.transportRepository = transportRepository;
         this.arretItineraireRepository = arretItineraireRepository;
         this.transportArretRepository = transportArretRepository;
         this.journalAuditRepository = journalAuditRepository;
         this.currentUtilisateurService = currentUtilisateurService;
         this.affectationService = affectationService;
+        this.clock = clock;
     }
 
     @Transactional
@@ -152,13 +156,11 @@ public class TransportService {
                     "Le départ doit être enregistré avant les autres passages.");
         }
 
-        LocalDateTime maintenant;
+        LocalDateTime maintenant = LocalDateTime.now(clock);
         if (arret.getTypeArret() == TypeArret.DEPART) {
-            maintenant = transport.enregistrerDepartReel();
+            maintenant = transport.enregistrerDepartReel(maintenant);
         } else if (arret.getTypeArret() == TypeArret.ARRIVEE) {
-            maintenant = transport.enregistrerArriveeReelle();
-        } else {
-            maintenant = LocalDateTime.now();
+            maintenant = transport.enregistrerArriveeReelle(maintenant);
         }
         arret.enregistrerPassage(dernierOrdre + 1, maintenant);
         return arret;
@@ -190,7 +192,7 @@ public class TransportService {
         }
         Lieu lieu = requireEntity(Lieu.class, lieuId, "Lieu");
         int ordreReel = transportArretRepository.maxOrdreReel(transportId) + 1;
-        LocalDateTime maintenant = LocalDateTime.now();
+        LocalDateTime maintenant = LocalDateTime.now(clock);
         TransportArret arret = TransportArret.arretHorsItineraire(
                 transport, lieu, ordreReel, maintenant, cleIdempotence);
         arret = transportArretRepository.save(arret);
@@ -203,7 +205,8 @@ public class TransportService {
                 null,
                 "transportId=" + transportId + ", lieuId=" + lieuId
                         + ", ordreReel=" + ordreReel,
-                acteur));
+                acteur,
+                LocalDateTime.now(clock)));
         return arret;
     }
 

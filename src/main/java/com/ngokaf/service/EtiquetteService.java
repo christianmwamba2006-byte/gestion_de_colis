@@ -11,6 +11,8 @@ import jakarta.persistence.EntityNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -21,15 +23,18 @@ public class EtiquetteService {
     private final FormatEtiquetteRepository formatRepository;
     private final EtiquetteRepository etiquetteRepository;
     private final AffectationService affectationService;
+    private final Clock clock;
 
     public EtiquetteService(ColisRepository colisRepository,
                             FormatEtiquetteRepository formatRepository,
                             EtiquetteRepository etiquetteRepository,
-                            AffectationService affectationService) {
+                            AffectationService affectationService,
+                            Clock clock) {
         this.colisRepository = colisRepository;
         this.formatRepository = formatRepository;
         this.etiquetteRepository = etiquetteRepository;
         this.affectationService = affectationService;
+        this.clock = clock;
     }
 
     @Transactional
@@ -55,7 +60,8 @@ public class EtiquetteService {
             etiquettesActives.get(0).remplacer();
         }
 
-        Etiquette nouvelleEtiquette = new Etiquette(UUID.randomUUID().toString(), colis, format);
+        Etiquette nouvelleEtiquette = new Etiquette(UUID.randomUUID().toString(), colis, format,
+                LocalDateTime.now(clock));
         return etiquetteRepository.save(nouvelleEtiquette);
     }
 }

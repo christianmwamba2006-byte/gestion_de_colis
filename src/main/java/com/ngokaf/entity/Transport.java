@@ -122,12 +122,15 @@ public class Transport {
         return dateDepartReelle;
     }
 
-    public LocalDateTime enregistrerDepartReel() {
-        if (dateDepartReelle != null) {
+    public LocalDateTime enregistrerDepartReel(LocalDateTime dateDepartReelle) {
+        if (dateDepartReelle == null) {
+            throw new IllegalArgumentException("La date de départ réel est obligatoire.");
+        }
+        if (this.dateDepartReelle != null) {
             throw new IllegalStateException("Le départ réel est déjà enregistré.");
         }
-        dateDepartReelle = LocalDateTime.now();
-        return dateDepartReelle;
+        this.dateDepartReelle = dateDepartReelle;
+        return this.dateDepartReelle;
     }
 
     public LocalDateTime getDateArriveePrevue() {
@@ -142,19 +145,21 @@ public class Transport {
         return dateArriveeReelle;
     }
 
-    public LocalDateTime enregistrerArriveeReelle() {
+    public LocalDateTime enregistrerArriveeReelle(LocalDateTime dateArriveeReelle) {
+        if (dateArriveeReelle == null) {
+            throw new IllegalArgumentException("La date d'arrivée réel est obligatoire.");
+        }
         if (dateDepartReelle == null) {
             throw new IllegalStateException("Le départ réel doit être enregistré avant l'arrivée.");
         }
-        if (dateArriveeReelle != null) {
+        if (this.dateArriveeReelle != null) {
             throw new IllegalStateException("L'arrivée réelle est déjà enregistrée.");
         }
-        LocalDateTime maintenant = LocalDateTime.now();
-        if (maintenant.isBefore(dateDepartReelle)) {
+        if (dateArriveeReelle.isBefore(dateDepartReelle)) {
             throw new IllegalStateException("L'arrivée réelle précède le départ réel.");
         }
-        dateArriveeReelle = maintenant;
-        return dateArriveeReelle;
+        this.dateArriveeReelle = dateArriveeReelle;
+        return this.dateArriveeReelle;
     }
 
     public String getStatut() {

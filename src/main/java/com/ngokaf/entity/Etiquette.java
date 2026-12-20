@@ -50,16 +50,13 @@ public class Etiquette {
     public Etiquette() {
     }
 
-    public Etiquette(String referenceQr, Colis colis, FormatEtiquette format) {
+    public Etiquette(String referenceQr, Colis colis, FormatEtiquette format,
+                     LocalDateTime dateGeneration) {
         this.referenceQr = referenceQr;
         this.statut = StatutEtiquette.ACTIVE;
         this.colis = colis;
         this.format = format;
-    }
-
-    @PrePersist
-    private void definirDateGeneration() {
-        dateGeneration = LocalDateTime.now();
+        this.dateGeneration = dateGeneration;
     }
 
     public Long getId() {

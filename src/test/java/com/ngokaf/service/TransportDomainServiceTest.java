@@ -1536,7 +1536,8 @@ class TransportDomainServiceTest {
         LocalDateTime dateDepartEnregistree = transport.getDateDepartReelle();
 
         assertThat(dateDepartEnregistree).isNotNull();
-        assertThatThrownBy(transport::enregistrerDepartReel)
+        assertThatThrownBy(() -> transport.enregistrerDepartReel(
+                dateDepartEnregistree.plusMinutes(1)))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(transport.getDateDepartReelle()).isEqualTo(dateDepartEnregistree);
     }
@@ -1803,7 +1804,7 @@ class TransportDomainServiceTest {
         Contact contact = new Contact("Nom", "Postnom", "0990000004", "Adresse", lieuDepart);
         entityManager.persist(contact);
         Expedition expedition = new Expedition(
-                BigDecimal.ZERO, null, contact, agenceDepart, utilisateur);
+                BigDecimal.ZERO, null, contact, agenceDepart, utilisateur, LocalDateTime.now());
         entityManager.persist(expedition);
         TypeColis typeColis = new TypeColis("Carton-" + suffixe, null, "ACTIVE", null);
         entityManager.persist(typeColis);

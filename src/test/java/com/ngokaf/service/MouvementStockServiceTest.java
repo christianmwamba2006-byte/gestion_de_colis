@@ -585,7 +585,7 @@ class MouvementStockServiceTest {
         entityManager.persist(participation);
         OperationColis operationLieuDepart = new OperationColis(
                 TypeOperation.EMBARQUEMENT, 1, null, participation, utilisateur,
-                agenceSource, arretAutreLieu, false, suffix);
+                agenceSource, arretAutreLieu, false, suffix, LocalDateTime.now());
         entityManager.persist(operationLieuDepart);
         entityManager.flush();
         Emplacement emplacementSource = entityManager.find(
@@ -1146,7 +1146,7 @@ class MouvementStockServiceTest {
                     Emplacement.class, fixture.emplacementUnId());
             MouvementStock mouvement = new MouvementStock(
                     quantite, TypeMouvement.ENTREE, null, colis, acteur,
-                    null, destination, null, null, cle);
+                    null, destination, null, null, cle, LocalDateTime.now());
             entityManager.persist(mouvement);
             entityManager.flush();
             return mouvement;
@@ -1196,7 +1196,7 @@ class MouvementStockServiceTest {
         TypeColis typeColis = new TypeColis("Type-" + suffix, null, "ACTIVE", null);
         entityManager.persist(typeColis);
         Expedition expedition = new Expedition(
-                BigDecimal.ZERO, null, contact, agence, utilisateur);
+                BigDecimal.ZERO, null, contact, agence, utilisateur, LocalDateTime.now());
         entityManager.persist(expedition);
         Colis colis = new Colis(
                 "COLIS-" + suffix, "Carton", quantiteColis, null, "ENREGISTRE",
@@ -1314,7 +1314,7 @@ class MouvementStockServiceTest {
         entityManager.persist(participation);
         OperationColis operation = new OperationColis(
                 typeOperation, quantite, null, participation, utilisateur,
-                agence, arret, false, suffix);
+                agence, arret, false, suffix, LocalDateTime.now());
         entityManager.persist(operation);
         entityManager.flush();
         return operation;

@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayDeque;
 import java.util.Collections;
@@ -49,6 +50,7 @@ public class RemiseColisTransaction {
     private final CurrentUtilisateurService currentUtilisateurService;
     private final CodeRetraitHmac codeRetraitHmac;
     private final AffectationService affectationService;
+    private final Clock clock;
 
     public RemiseColisTransaction(
             ColisRepository colisRepository,
@@ -58,7 +60,8 @@ public class RemiseColisTransaction {
             MouvementStockService mouvementStockService,
             CurrentUtilisateurService currentUtilisateurService,
             CodeRetraitHmac codeRetraitHmac,
-            AffectationService affectationService) {
+            AffectationService affectationService,
+            Clock clock) {
         this.colisRepository = colisRepository;
         this.remiseColisRepository = remiseColisRepository;
         this.tentativeRemiseRepository = tentativeRemiseRepository;
@@ -67,6 +70,7 @@ public class RemiseColisTransaction {
         this.currentUtilisateurService = currentUtilisateurService;
         this.codeRetraitHmac = codeRetraitHmac;
         this.affectationService = affectationService;
+        this.clock = clock;
     }
 
     @Transactional
@@ -130,7 +134,7 @@ public class RemiseColisTransaction {
                         Emplacement.class, allocations.keySet().iterator().next())
                 : null;
         RemiseColis remise = new RemiseColis(
-                LocalDateTime.now(),
+                LocalDateTime.now(clock),
                 demande.quantite(),
                 demande.nomReceptionnaire(),
                 demande.telephoneReceptionnaire(),
@@ -236,7 +240,7 @@ public class RemiseColisTransaction {
             ResultatTentativeRemise resultat,
             String motifEchec) {
         TentativeRemise tentative = new TentativeRemise(
-                LocalDateTime.now(),
+                LocalDateTime.now(clock),
                 demande.quantite(),
                 resultat,
                 motifEchec,

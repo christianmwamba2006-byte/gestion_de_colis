@@ -81,7 +81,7 @@ class StockEntityMappingTest {
         TypeColis typeColis = new TypeColis("Carton-" + suffix, null, "ACTIVE", null);
         entityManager.persist(typeColis);
         Expedition expedition = new Expedition(
-                BigDecimal.ZERO, null, contact, agence, utilisateur);
+                BigDecimal.ZERO, null, contact, agence, utilisateur, LocalDateTime.now());
         entityManager.persist(expedition);
         Colis colis = new Colis(
                 "COLIS-" + suffix, "Carton", 1, null, "ENREGISTRE",
@@ -106,7 +106,7 @@ class StockEntityMappingTest {
 
         OperationColis operationSansAgence = new OperationColis(
                 TypeOperation.EMBARQUEMENT, 1, null, participation,
-                utilisateur, null, arret, false, suffix);
+                utilisateur, null, arret, false, suffix, LocalDateTime.now());
         assertThat(validator.validate(operationSansAgence))
                 .extracting(violation -> violation.getPropertyPath().toString())
                 .contains("agence");
@@ -220,7 +220,7 @@ class StockEntityMappingTest {
         TypeColis typeColis = new TypeColis("Carton-" + suffix, null, "ACTIVE", null);
         entityManager.persist(typeColis);
         Expedition expedition = new Expedition(
-                BigDecimal.ZERO, null, contact, agence, utilisateur);
+                BigDecimal.ZERO, null, contact, agence, utilisateur, LocalDateTime.now());
         entityManager.persist(expedition);
         Colis colis = new Colis(
                 "COLIS-" + suffix, "Carton", 2, null, "ENREGISTRE",
@@ -275,7 +275,7 @@ class StockEntityMappingTest {
             Utilisateur utilisateur, Emplacement depart, Emplacement arrivee,
             OperationColis operation, RemiseColis remise, String cleIdempotence) {
         return new MouvementStock(quantite, type, observations, colis, utilisateur,
-                depart, arrivee, operation, remise, cleIdempotence);
+                depart, arrivee, operation, remise, cleIdempotence, LocalDateTime.now());
     }
 
     private static jakarta.persistence.Column column(Class<?> type, String fieldName)
